@@ -31,25 +31,27 @@ All amounts are nominal dollars (not adjusted for inflation).
 
 import matplotlib.pyplot as plt
 
-# =========================== SETTINGS ===========================
-INITIAL_INVESTMENT = 123099         # 1. dollars invested at t = -K (what you paid, buy fee included)
-VALUE_TODAY = 165429                # 2. what the investment is worth today (t = 0)
-YIELD = 1.0903                      # 3. yearly growth factor from today, or a list per year (YEARS values)
-YEARS = 5                           # 4. how many years to simulate from today
-TAX_BREAK = 6534                    # 5. tax discount in dollars at the t = 1 sale: pays max(0, tax - TAX_BREAK)
-REFUND_DELAY_MONTHS = 6             # 6. how long Persons 4 and 5 wait for their refund
-INFLATION = 1.03                    # 7. yearly inflation factor, or a list per year from today (YEARS values)
-REFUND_INTEREST = 1.04              # 8. tax authority simple interest: after K years the refund grows by (1 + 0.04*K)
-PERSONS = [1, 2, 3, 4, 5]           # 9. which persons to simulate, e.g. [2, 3]
-YEARS_BEFORE_TODAY = 3              # 10. K: how many years before today the money was invested
-MONTHLY_FEE = 15                    # 11. broker fee in dollars, paid from outside the account at the end of every month since t = 0
-TRADE_FEE_RATE = 0.0008             # 12. fee on every buy or sale: 0.08% of the stocks' value ...
-MIN_TRADE_FEE = 4.65                # 13. ... but at least this many dollars per trade
+# ============== SHARED SETTINGS (the same for every investor) ==============
+INFLATION = 1.03                    # yearly inflation factor, or a list per year from today (YEARS values)
 TAX_RATE = 0.25                     # tax on the real gain
+REFUND_DELAY_MONTHS = 6             # how long Persons 4 and 5 wait for their refund
+REFUND_INTEREST = 1.04              # tax authority simple interest: after K years the refund grows by (1 + 0.04*K)
+MONTHLY_FEE = 15                    # broker fee in dollars, paid from outside the account at the end of every month since t = 0
+TRADE_FEE_RATE = 0.0008             # fee on every buy or sale: 0.08% of the stocks' value ...
+MIN_TRADE_FEE = 4.65                # ... but at least this many dollars per trade
 # Note: the inflation of the past K years is needed for the tax (the real gain
 #       is measured from t = -K). It uses INFLATION, or the first value of the
 #       list if INFLATION is a list.
-# ================================================================
+
+# ======= INVESTOR SETTINGS (asked when the program runs; these are the defaults) =======
+PERSONS = [1, 2, 3, 4, 5]           # which persons to simulate, e.g. [2, 3]
+INITIAL_INVESTMENT = 123099         # dollars invested at t = -K (what you paid, buy fee included)
+VALUE_TODAY = 165429                # what the investment is worth today (t = 0)
+YEARS_BEFORE_TODAY = 3              # K: how many years before today the money was invested
+YEARS = 5                           # how many years to simulate from today
+YIELD = 1.0903                      # yearly growth factor from today, or a list per year (YEARS values)
+TAX_BREAK = 6534                    # tax discount in dollars at the t = 1 sale: pays max(0, tax - TAX_BREAK)
+# ==========================================================================
 
 K = YEARS_BEFORE_TODAY
 FIRST_SALE = 1  # the first time anyone sells
@@ -543,10 +545,136 @@ def plot(curves, times):
     plt.show()
 
 
-def main():
+# ---------------------------- user input ----------------------------
+
+def ask_number(question, default, whole=False, minimum=None, maximum=None):
     """
-    Run the comparison with the settings at the top of the file: print the
-    yearly table and show the monthly chart.
+    Ask the user for one number, and ask again until the answer is valid.
+
+    Args:
+        question (str): the text shown to the user.
+        default (float): the value used if the user just presses Enter.
+        whole (bool): True if the answer must be a whole number (int).
+        minimum (float or None): the smallest allowed value, or None for no limit.
+        maximum (float or None): the largest allowed value, or None for no limit.
+
+    Returns:
+        int or float: the number the user entered, or `default`.
+    """
+    while True:
+        text = input(f"{question} [{default}]: ").strip()
+        if text == "":
+            return default
+        try:
+            value = int(text) if whole else float(text)
+        except ValueError:
+            print("  Please enter a whole number." if whole else "  Please enter a number.")
+            continue
+        if minimum is not None and value < minimum:
+            print(f"  It must be at least {minimum}.")
+        elif maximum is not None and value > maximum:
+            print(f"  It must be at most {maximum}.")
+        else:
+            return value
+
+
+def ask_yield(years, default):
+    """
+    Ask for the yearly growth factor: one number for every year, or a list with one number per year separated by commas
+    (e.g. 1.09, 1.05, 1.12).
+
+    Args:
+        years (int): how many years are simulated (a list needs at least this many values).
+        default (float or list[float]): the value used if the user just presses Enter.
+
+    Returns:
+        float or list[float]: one growth factor, or a list with one per year.
+    """
+    default_text = default if isinstance(default, (int, float)) else ", ".join(str(y) for y in default)
+    while True:
+        text = input(f"YIELD - yearly growth factor, e.g. 1.07 for 7% (one number, "
+                     f"or {years} numbers separated by commas) [{default_text}]: ").strip()
+        if text == "":
+            if isinstance(default, (int, float)) or len(default) >= years:
+                return default
+            print(f"  The default list has fewer than {years} values. Please enter the yield.")
+            continue
+        try:
+            values = [float(part) for part in text.split(",")]
+        except ValueError:
+            print("  Please enter numbers only, separated by commas.")
+            continue
+        if any(value <= 0 for value in values):
+            print("  A growth factor must be above 0 (1.0 means no growth).")
+        elif len(values) == 1:
+            return values[0]
+        elif len(values) < years:
+            print(f"  Please enter {years} values, one per year (you entered {len(values)}).")
+        else:
+            return values
+
+
+def ask_persons(default):
+    """
+    Ask which persons to simulate, e.g. "1, 3, 5".
+
+    Args:
+        default (list[int]): the persons used if the user just presses Enter.
+
+    Returns:
+        list[int]: the chosen person numbers, without repeats, in the order entered.
+    """
+    choices = ", ".join(str(p) for p in PERSON_FUNCTIONS)
+    default_text = ", ".join(str(p) for p in default)
+    while True:
+        text = input(f"Which persons to simulate? ({choices}, separated by commas) [{default_text}]: ").strip()
+        if text == "":
+            return default
+        try:
+            persons = [int(part) for part in text.split(",")]
+        except ValueError:
+            print("  Please enter person numbers separated by commas, e.g. 1, 3, 5.")
+            continue
+        wrong = [p for p in persons if p not in PERSON_FUNCTIONS]
+        if wrong:
+            print(f"  There is no person {wrong[0]}. Choose from {choices}.")
+        else:
+            return list(dict.fromkeys(persons))  # removes repeats, keeps the order
+
+
+def ask_investor_settings():
+    """
+    Ask the user for the investor settings and replace the defaults at the top of the file with the answers. Pressing
+    Enter keeps the default. The shared settings (inflation, tax, fees, refund) are not asked.
+
+    Returns:
+        None
+    """
+    global PERSONS, INITIAL_INVESTMENT, VALUE_TODAY, YEARS_BEFORE_TODAY, K, YEARS, YIELD, TAX_BREAK
+    print("Enter the investor's details (press Enter to keep the value in brackets).")
+    PERSONS = ask_persons(PERSONS)
+    INITIAL_INVESTMENT = ask_number("INITIAL_INVESTMENT - dollars invested originally, fees included",
+                                    INITIAL_INVESTMENT, minimum=0)
+    VALUE_TODAY = ask_number("VALUE_TODAY - what the investment is worth today", VALUE_TODAY, minimum=0)
+    YEARS_BEFORE_TODAY = ask_number("YEARS_BEFORE_TODAY - how many years ago the money was invested",
+                                    YEARS_BEFORE_TODAY, minimum=0)
+    K = YEARS_BEFORE_TODAY
+    # A list of inflation values limits how many years can be simulated
+    max_years = None if isinstance(INFLATION, (int, float)) else len(INFLATION)
+    YEARS = ask_number("YEARS - how many years to simulate from today", YEARS, whole=True,
+                       minimum=1, maximum=max_years)
+    YIELD = ask_yield(YEARS, YIELD)
+    TAX_BREAK = ask_number("TAX_BREAK - tax discount in dollars at the first sale (t = 1)",
+                           TAX_BREAK, minimum=0)
+    print()
+
+
+# ---------------------------- running ----------------------------
+
+def run_comparison():
+    """
+    Run the comparison with the current settings: print the yearly table and
+    show the monthly chart.
 
     Returns:
         None
@@ -563,6 +691,17 @@ def main():
     times = [m / 12 for m in range(YEARS * 12 + 1)]
     curves = {p: [money_at(p, t, yields, inflation) for t in times] for p in PERSONS}
     plot(curves, times)
+
+
+def main():
+    """
+    Ask the user for the investor settings, then run the comparison.
+
+    Returns:
+        None
+    """
+    ask_investor_settings()
+    run_comparison()
 
 
 if __name__ == "__main__":
