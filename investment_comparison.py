@@ -533,151 +533,151 @@ def plot(curves, times):
     Returns:
         None
     """
-    plt.figure(figsize=(9, 5))
-    for p, values in curves.items():
-        plt.plot(times, values, label=f"Person {p}", linewidth=2)
-    plt.xlabel(f"Years from today (money invested {K} years before today)")
-    plt.ylabel("Money after tax if cashed out ($)")
-    plt.title("Investment comparison")
-    plt.legend()
-    plt.grid(alpha=0.3)
-    plt.tight_layout()
+    fig, ax = plt.subplots(figsize=(9, 5))
+    draw_chart(ax, curves, times)
+    fig.tight_layout()
     plt.show()
 
 
-# ---------------------------- user input ----------------------------
-
-def ask_number(question, default, whole=False, minimum=None, maximum=None):
+def draw_chart(ax, curves, times):
     """
-    Ask the user for one number, and ask again until the answer is valid.
+    Draw one line per person on a matplotlib chart (used by `plot` and by the GUI).
 
     Args:
-        question (str): the text shown to the user.
-        default (float): the value used if the user just presses Enter.
+        ax (matplotlib.axes.Axes): the chart area to draw on.
+        curves (dict[int, list[float]]): curves[p] is person p's cash-out
+            value at each time in `times`.
+        times (list[float]): the times in years from today (x-axis).
+
+    Returns:
+        None
+    """
+    for p, values in curves.items():
+        ax.plot(times, values, label=f"Person {p}", linewidth=2)
+    ax.set_xlabel(f"Years from today (money invested {K:g} years before today)")  # :g shows 3.0 as 3
+    ax.set_ylabel("Money after tax if cashed out ($)")
+    ax.set_title("Investment comparison")
+    ax.legend()
+    ax.grid(alpha=0.3)
+
+
+# ---------------------------- user input ----------------------------
+# Each parse function takes the text the user typed and returns the value,
+# or raises ValueError with a short message that can be shown to the user.
+
+def parse_number(text, whole=False, minimum=None, maximum=None):
+    """
+    Read one number from the text the user typed.
+
+    Args:
+        text (str): what the user typed.
         whole (bool): True if the answer must be a whole number (int).
         minimum (float or None): the smallest allowed value, or None for no limit.
         maximum (float or None): the largest allowed value, or None for no limit.
 
     Returns:
-        int or float: the number the user entered, or `default`.
+        int or float: the number.
+
+    Raises:
+        ValueError: with a message for the user, if the text is empty or not a valid number.
     """
-    while True:
-        text = input(f"{question} [{default}]: ").strip()
-        if text == "":
-            return default
-        try:
-            value = int(text) if whole else float(text)
-        except ValueError:
-            print("  Please enter a whole number." if whole else "  Please enter a number.")
-            continue
-        if minimum is not None and value < minimum:
-            print(f"  It must be at least {minimum}.")
-        elif maximum is not None and value > maximum:
-            print(f"  It must be at most {maximum}.")
-        else:
-            return value
+    text = text.strip()
+    if text == "":
+        raise ValueError("Please enter a value.")
+    try:
+        value = int(text) if whole else float(text)
+    except ValueError:
+        raise ValueError("Please enter a whole number." if whole else "Please enter a number.")
+    if minimum is not None and value < minimum:
+        raise ValueError(f"It must be at least {minimum}.")
+    if maximum is not None and value > maximum:
+        raise ValueError(f"It must be at most {maximum}.")
+    return value
 
 
-def ask_yield(years, default):
+def parse_yield(text, years):
     """
-    Ask for the yearly growth factor: one number for every year, or a list with one number per year separated by commas
-    (e.g. 1.09, 1.05, 1.12).
+    Read the yearly growth factor: one number for every year, or a list with
+    one number per year separated by commas (e.g. 1.09, 1.05, 1.12).
 
     Args:
-        years (int): how many years are simulated (a list needs at least this many values).
-        default (float or list[float]): the value used if the user just presses Enter.
+        text (str): what the user typed.
+        years (int or None): how many years are simulated (a list needs at least
+            this many values), or None to skip the length check.
 
     Returns:
         float or list[float]: one growth factor, or a list with one per year.
+
+    Raises:
+        ValueError: with a message for the user, if the text is not valid.
     """
-    default_text = default if isinstance(default, (int, float)) else ", ".join(str(y) for y in default)
-    while True:
-        text = input(f"YIELD - yearly growth factor, e.g. 1.07 for 7% (one number, "
-                     f"or {years} numbers separated by commas) [{default_text}]: ").strip()
-        if text == "":
-            if isinstance(default, (int, float)) or len(default) >= years:
-                return default
-            print(f"  The default list has fewer than {years} values. Please enter the yield.")
-            continue
-        try:
-            values = [float(part) for part in text.split(",")]
-        except ValueError:
-            print("  Please enter numbers only, separated by commas.")
-            continue
-        if any(value <= 0 for value in values):
-            print("  A growth factor must be above 0 (1.0 means no growth).")
-        elif len(values) == 1:
-            return values[0]
-        elif len(values) < years:
-            print(f"  Please enter {years} values, one per year (you entered {len(values)}).")
-        else:
-            return values
+    text = text.strip()
+    if text == "":
+        raise ValueError("Please enter a value.")
+    try:
+        values = [float(part) for part in text.split(",")]
+    except ValueError:
+        raise ValueError("Please enter numbers only, separated by commas.")
+    if any(value <= 0 for value in values):
+        raise ValueError("A growth factor must be above 0 (1.0 means no growth).")
+    if len(values) == 1:
+        return values[0]
+    if years is not None and len(values) < years:
+        raise ValueError(f"Please enter {years} values, one per year (you entered {len(values)}).")
+    return values
 
 
-def ask_persons(default):
+def max_years():
     """
-    Ask which persons to simulate, e.g. "1, 3, 5".
-
-    Args:
-        default (list[int]): the persons used if the user just presses Enter.
+    The largest number of years that can be simulated.
 
     Returns:
-        list[int]: the chosen person numbers, without repeats, in the order entered.
+        int or None: the length of INFLATION if it is a list (one value per
+            year), or None if there is no limit.
     """
-    choices = ", ".join(str(p) for p in PERSON_FUNCTIONS)
-    default_text = ", ".join(str(p) for p in default)
-    while True:
-        text = input(f"Which persons to simulate? ({choices}, separated by commas) [{default_text}]: ").strip()
-        if text == "":
-            return default
-        try:
-            persons = [int(part) for part in text.split(",")]
-        except ValueError:
-            print("  Please enter person numbers separated by commas, e.g. 1, 3, 5.")
-            continue
-        wrong = [p for p in persons if p not in PERSON_FUNCTIONS]
-        if wrong:
-            print(f"  There is no person {wrong[0]}. Choose from {choices}.")
-        else:
-            return list(dict.fromkeys(persons))  # removes repeats, keeps the order
+    return None if isinstance(INFLATION, (int, float)) else len(INFLATION)
 
 
-def ask_investor_settings():
+def set_investor_settings(persons, initial_investment, value_today, years_before_today, years, yield_, tax_break):
     """
-    Ask the user for the investor settings and replace the defaults at the top of the file with the answers. Pressing
-    Enter keeps the default. The shared settings (inflation, tax, fees, refund) are not asked.
+    Replace the investor settings at the top of the file with new (already valid) values.
+
+    Args:
+        persons (list[int]): which persons to simulate.
+        initial_investment (float): dollars invested at t = -K, fees included.
+        value_today (float): what the investment is worth today.
+        years_before_today (float): K, how many years ago the money was invested.
+        years (int): how many years to simulate from today.
+        yield_ (float or list[float]): yearly growth factor, or one per year.
+        tax_break (float): tax discount in dollars at the first sale (t = 1).
 
     Returns:
         None
     """
     global PERSONS, INITIAL_INVESTMENT, VALUE_TODAY, YEARS_BEFORE_TODAY, K, YEARS, YIELD, TAX_BREAK
-    print("Enter the investor's details (press Enter to keep the value in brackets).")
-    PERSONS = ask_persons(PERSONS)
-    INITIAL_INVESTMENT = ask_number("INITIAL_INVESTMENT - dollars invested originally, fees included",
-                                    INITIAL_INVESTMENT, minimum=0)
-    VALUE_TODAY = ask_number("VALUE_TODAY - what the investment is worth today", VALUE_TODAY, minimum=0)
-    YEARS_BEFORE_TODAY = ask_number("YEARS_BEFORE_TODAY - how many years ago the money was invested",
-                                    YEARS_BEFORE_TODAY, minimum=0)
-    K = YEARS_BEFORE_TODAY
-    # A list of inflation values limits how many years can be simulated
-    max_years = None if isinstance(INFLATION, (int, float)) else len(INFLATION)
-    YEARS = ask_number("YEARS - how many years to simulate from today", YEARS, whole=True,
-                       minimum=1, maximum=max_years)
-    YIELD = ask_yield(YEARS, YIELD)
-    TAX_BREAK = ask_number("TAX_BREAK - tax discount in dollars at the first sale (t = 1)",
-                           TAX_BREAK, minimum=0)
-    print()
+    PERSONS = persons
+    INITIAL_INVESTMENT = initial_investment
+    VALUE_TODAY = value_today
+    YEARS_BEFORE_TODAY = years_before_today
+    K = years_before_today  # K is a copy of YEARS_BEFORE_TODAY, so update it too
+    YEARS = years
+    YIELD = yield_
+    TAX_BREAK = tax_break
 
 
 # ---------------------------- running ----------------------------
 
-def run_comparison():
+def compute_results():
     """
-    Run the comparison with the current settings: print the yearly table and
-    show the monthly chart.
+    Run the simulation with the current settings.
 
     Returns:
-        None
+        tuple: (results, times, curves)
+            results (dict[int, dict[int, float]]): results[p][year] is person p's
+                cash-out value at each full year 1 to YEARS (for the table).
+            times (list[float]): one time per month from today, in years (for the chart).
+            curves (dict[int, list[float]]): curves[p] is person p's cash-out
+                value at each time in `times`.
     """
     yields = per_year_list(YIELD, YEARS)
     inflation = per_year_list(INFLATION, YEARS)
@@ -685,22 +685,34 @@ def run_comparison():
     # Table: one value per full year from today (t = 1 ... YEARS)
     results = {p: {year: money_at(p, year, yields, inflation) for year in range(1, YEARS + 1)}
                for p in PERSONS}
-    print_table(results)
 
-    # Plot: one point per month from today, so the refunds show up when they arrive
+    # Chart: one point per month from today, so the refunds show up when they arrive
     times = [m / 12 for m in range(YEARS * 12 + 1)]
     curves = {p: [money_at(p, t, yields, inflation) for t in times] for p in PERSONS}
+    return results, times, curves
+
+
+def run_comparison():
+    """
+    Run the comparison with the current settings: print the yearly table in
+    the terminal and show the monthly chart.
+
+    Returns:
+        None
+    """
+    results, times, curves = compute_results()
+    print_table(results)
     plot(curves, times)
 
 
 def main():
     """
-    Ask the user for the investor settings, then run the comparison.
+    Run the comparison with the settings at the top of the file (no questions).
+    To enter the investor's details in a window, run gui.py instead.
 
     Returns:
         None
     """
-    ask_investor_settings()
     run_comparison()
 
 

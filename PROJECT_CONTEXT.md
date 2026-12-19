@@ -9,7 +9,7 @@ The main questions:
 - How much is a one-time tax break worth, and does the way it's used (immediate discount, delayed refund, partial sale) change the outcome?
 - How do inflation-indexed taxation, refund delays, refund interest and an earlier purchase date change the ranking?
 
-The code is `investment_comparison.py`, a single, deliberately simple Python script. It asks for the investor's details in the terminal, then prints a table and shows a matplotlib chart.
+The model is `investment_comparison.py`, a deliberately simple Python script. It prints a table and shows a matplotlib chart. `gui.py` is a simple window to enter the investor's details and see the results.
 
 ---
 
@@ -128,15 +128,28 @@ The settings at the top of the file are in two groups:
 - **Shared settings**, the same for every investor using the tool: `INFLATION`, `TAX_RATE`, `REFUND_DELAY_MONTHS`, `REFUND_INTEREST`, `MONTHLY_FEE`, `TRADE_FEE_RATE`, `MIN_TRADE_FEE`. They're only changed in the code.
 - **Investor settings**, different for each investor: `PERSONS`, `INITIAL_INVESTMENT`, `VALUE_TODAY`, `YEARS_BEFORE_TODAY`, `YEARS`, `YIELD`, `TAX_BREAK`. The values in the code are **defaults**.
 
-When the script runs, `main` first calls `ask_investor_settings`, which asks for each investor setting in the terminal (plain `input()` text prompts for now; a better interface comes later):
-- Pressing Enter keeps the default shown in brackets.
-- An invalid answer prints why and asks again (not a number, negative, a person that doesn't exist, too few yields for `YEARS`, etc.).
-- Persons are entered as a comma-separated list, e.g. `1, 3, 5`. Repeats are dropped.
-- `YIELD` is one number for every year, or a comma-separated list with one value per year.
-- `YEARS` is asked before `YIELD`, so the length of a yield list can be checked. If the shared `INFLATION` is a list, `YEARS` can't be more than its length.
-- The answers replace the module-level settings (`global`), and `K` is updated with `YEARS_BEFORE_TODAY`.
+### Two ways to run
+- **`python gui.py`**: a window (tkinter/ttk, built into Python) where the user enters the investor settings. The results are shown in the same window.
+- **`python investment_comparison.py`**: runs with the defaults in the code (no questions), prints the table in the terminal and shows the chart.
 
-Then `run_comparison` prints the table and shows the chart. Tests can call `run_comparison()` directly to skip the questions.
+### The GUI (`gui.py`)
+- **Left side, "Investor details":** five checkboxes for the persons (each with a one-line description). Then one text field for each investor setting: `INITIAL_INVESTMENT`, `VALUE_TODAY`, `YEARS_BEFORE_TODAY`, `YEARS`, `YIELD`, `TAX_BREAK`, with a short explanation and a red error line under it. Then a gray read-only line with the shared settings, the **Fill defaults** and **Run** buttons, and a status line.
+- **Start state:** the fields are empty and no person is ticked.
+- **Fill defaults:** fills every field and ticks the default persons. The defaults are read from the code's settings when the GUI starts (`DEFAULTS`), so a run doesn't change them.
+- **Run, or Enter anywhere:** checks **every** field, not stopping at the first error.
+  - If anything is wrong: each problem is shown in red under its field, and the status line says how many fields to fix. **Nothing the user typed is erased**, and the settings and old results stay as they were.
+  - Only when everything is valid: `set_investor_settings(...)`, then `compute_results()`, then the table and chart on the right are redrawn.
+- **What is checked:** empty field, not a number, negative values, `YEARS` must be a whole number ≥ 1 (and ≤ the length of `INFLATION` if it's a list), a yield factor must be > 0, a yield list needs `YEARS` values (checked only when `YEARS` itself is valid), and at least one person must be ticked.
+- **Right side, "Results":**
+  - A table (rows are years, columns are persons, with the largest value in each row in bold, like `print_table`).
+  - The monthly chart, embedded with matplotlib's `FigureCanvasTkAgg` and drawn by `draw_chart`, with matplotlib's toolbar (zoom, move, save).
+  - Before the first run, the chart area shows a hint instead.
+- **Running again:** the window stays open, so the user can change values and run again.
+
+### Validation and settings functions (in `investment_comparison.py`, no GUI code)
+- `parse_number(text, whole, minimum, maximum)` and `parse_yield(text, years)` take the typed text and return the value, or raise `ValueError` with the message shown to the user.
+- `max_years()` gives the longest simulation allowed by a list `INFLATION`.
+- `set_investor_settings(...)` replaces the module-level investor settings (`global`) and updates `K` with `YEARS_BEFORE_TODAY`.
 
 ---
 
@@ -161,9 +174,11 @@ Then `run_comparison` prints the table and shows the chart. Tests can call `run_
 - `REFUND_TIME` (constant, `FIRST_SALE + REFUND_DELAY_MONTHS / 12`), `refund_paid`: when the refund arrives, and how much is paid at time `t`.
 - `person1` ... `person5`, registered in `PERSON_FUNCTIONS`, plus `person5_share_sold` and `cash_out_with_refund` (Persons 4 and 5).
 - `broker_fees`, `money_at`: the monthly broker fee, subtracted from each person's cash-out value.
-- `print_table`, `plot`: the output.
-- `ask_number`, `ask_yield`, `ask_persons`, `ask_investor_settings`: the terminal questions.
-- `run_comparison`: runs the simulation with the current settings. `main` = `ask_investor_settings()` + `run_comparison()`.
+- `print_table`, `plot`: the terminal output. `draw_chart(ax, curves, times)`: draws the chart on given axes (used by `plot` and the GUI).
+- `parse_number`, `parse_yield`, `max_years`, `set_investor_settings`: checking the user's input and setting it.
+- `compute_results()`: runs the simulation with the current settings and returns `(results, times, curves)`.
+- `run_comparison()`: `compute_results()`, then `print_table`, then `plot`. `main` = `run_comparison()` with the defaults.
+- `gui.py`: `InvestmentApp` (`build_form`, `fill_defaults`, `read_form`, `on_run`, `build_results`, `show_table`, `show_chart`).
 
 ---
 
