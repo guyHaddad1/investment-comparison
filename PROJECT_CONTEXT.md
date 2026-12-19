@@ -30,9 +30,11 @@ With `K = 0` and `VALUE_TODAY = INITIAL_INVESTMENT`, this is the simple case: bu
 Tax is charged only on the gain **above inflation**, measured from the purchase date of that specific money:
 
 ```
-taxable_gain = value_at_sale - amount_invested * inflation_over_holding_period
+taxable_gain = value_at_sale - sell_fee - cost * inflation_over_holding_period
 tax          = TAX_RATE * max(taxable_gain, 0)
 ```
+
+- `cost` is the cash paid for the stocks, **buy fee included**, so trade fees on both sides reduce the taxable gain (see "Trade fees").
 
 - `inflation_over_holding_period` is cumulative, e.g. 1.1^n after n years at 10% a year.
 - Inflation adjusts the **cost** of the investment, not the gain.
@@ -66,6 +68,21 @@ When part of a holding is sold, each dollar sold carries the **same proportion o
 
 ---
 
+## Trade fees (buy and sell)
+
+- Every buy and every sale of stocks worth X costs `trade_fee(X) = max(TRADE_FEE_RATE * X, MIN_TRADE_FEE)` (defaults 0.08% and $4.65). Same rule for buying and selling. The minimum applies to trades below $5,812.50.
+- **Sell fee:** paid from the sale proceeds. Each sale: value V → pay `trade_fee(V)` → pay the tax → cash left.
+- **Buy fee:** paid from the cash being invested, so you buy fewer stocks: cash M buys stocks worth X where `X + trade_fee(X) = M` (`stocks_bought_with`).
+- **Tax:** both fees are deductible. The sell fee is subtracted from the sale value and the buy fee is part of the cost (so it's inflation-adjusted too).
+- **Original investment:** no change. `INITIAL_INVESTMENT` is what was actually paid at `t = -K`, fee included, and `VALUE_TODAY` is the stocks' market value.
+- **Cash-out value includes a sell fee:** every cash-out value is a hypothetical sale of everything at time t.
+- **One trade per date:** selling several holdings at the same time (e.g. Person 5's unsold part + reinvested part + reinvested refund) is **one trade**. One fee on the total, split between the holdings in proportion to their value (`sell_together`). Exception: Person 5's partial sale at `t = 1` is its own trade.
+- **Cashing out exactly on a sale date:** the person keeps the cash from that sale and doesn't buy and sell again (e.g. Person 1 at `t = 2`, Persons 3–5 at `t = 1`, Persons 4–5 exactly when the refund arrives).
+- **Pending refund:** before it arrives it's cash, so there's no sell fee on it. When it arrives, the reinvestment pays a buy fee.
+- With `TRADE_FEE_RATE = 0` and `MIN_TRADE_FEE = 0`, the model is exactly the one without trade fees.
+
+---
+
 ## The persons
 
 Each person is a function `personN(t, yields, inflation)` that returns **the money he would have after tax if he cashed out everything at time `t`**. This "cash-out value" is what the table and chart show. Before `t = 1`, every person equals Person 2.
@@ -91,16 +108,17 @@ Each person is a function `personN(t, yields, inflation)` that returns **the mon
 - When the refund arrives, it's reinvested as a separate holding with its own cost and inflation clock.
 - Before it arrives, the pending refund is counted at what it would be worth if paid at that moment.
 - The interest and inflation adjustment on the refund aren't taxed.
-- Shared logic: `refund_value(refund, t, ...)`, also used by Person 5.
+- Shared logic: `cash_out_with_refund(...)` and `refund_paid(refund, t, ...)`, also used by Person 5.
 
 ### Person 5: "smart" partial withdrawal
-- Like Person 4, but at `t = 1` he sells **only the share needed to use the whole tax break**:
-  `share_sold = discount / full_tax` (0 if `full_tax = 0`).
+- Like Person 4, but at `t = 1` he sells **only the share needed to use the whole tax break**: the share `s` whose tax (after its sell fee) is exactly the discount. 0 if `full_tax = 0`, 1 if the break covers the full tax.
+  - Without trade fees this is `s = discount / full_tax`.
+  - With trade fees, because of the minimum, the fee isn't proportional to `s`. `person5_share_sold` solves `TAX_RATE * (s*V - trade_fee(s*V) - s*C*I) = discount` in two cases: first assuming the fee is the 0.08%, and if that trade would be under $5,812.50, assuming the fee is the minimum.
 - The tax on the sold share equals the discount, so all the tax he pays later comes back as the refund (with the same delay and interest as Person 4).
-- He reinvests `share_sold * value - discount`, as a new holding from `t = 1`.
+- He reinvests `s * value - sell_fee - discount`, as a new holding from `t = 1`.
 - The **unsold share** keeps its original cost (`(1 - share_sold) * INITIAL_INVESTMENT`) and its inflation clock from `t = -K`. It's taxed only at the end, like Person 2.
 - If the break covers the full tax, Person 5 = Person 4. If the break is 0, Person 5 = Person 2.
-- Worked example (K = 0): invest 1000, worth 1500 after a year, inflation 1.1 → real gain 400, full tax 100. `TAX_BREAK = 50` → sell 50% ($750; real gain $200; tax $50), reinvest $700, keep $750 invested. Cash-out value at `t = 1` = 1450.
+- Worked example (K = 0, no trade fees): invest 1000, worth 1500 after a year, inflation 1.1 → real gain 400, full tax 100. `TAX_BREAK = 50` → sell 50% ($750; real gain $200; tax $50), reinvest $700, keep $750 invested. Cash-out value at `t = 1` = 1450.
 
 ---
 
@@ -115,11 +133,15 @@ Each person is a function `personN(t, yields, inflation)` that returns **the mon
 
 - `per_year_list`: turns a number into a list with one value per year, or checks a list's length.
 - `growth_between`: total growth over `[t_start, t_end]`, including partial years.
-- `tax_on_sale`, `cash_out`: for money invested at time `start >= 0` (money reinvested after today).
-- `original_value`, `original_tax`, `original_cash_out`: for a **share** of the original investment bought at `t = -K` (uses `VALUE_TODAY`, `INITIAL_INVESTMENT` and past inflation).
-- `first_sale_tax_discount`: the discount actually used at `t = 1`.
-- `refund_value`: value of the delayed refund at time `t` (Persons 4 and 5).
-- `person1` ... `person5`, registered in `PERSON_FUNCTIONS`.
+- `trade_fee`, `stocks_bought_with`: the buy/sell fee, and how many stocks a given amount of cash buys after the buy fee.
+- A **holding** is a tuple `(value, cost, inflation_since_bought)` at the moment of sale:
+  - `original_holding(share, t, ...)`: a **share** of the original investment bought at `t = -K` (uses `VALUE_TODAY`, `INITIAL_INVESTMENT` and past inflation).
+  - `bought_holding(cash, bought_at, t, ...)`: stocks bought with `cash` at time `bought_at >= 0`.
+- `tax_on_sale(value, sell_fee, cost, inflation_since_bought)`: the tax on one holding.
+- `sell_together(holdings)`: sells holdings in one trade and returns the cash after the fee and tax.
+- `first_sale_full_tax`, `first_sale_tax_discount`: the full tax at `t = 1` and the discount actually used.
+- `REFUND_TIME` (constant, `FIRST_SALE + REFUND_DELAY_MONTHS / 12`), `refund_paid`: when the refund arrives, and how much is paid at time `t`.
+- `person1` ... `person5`, registered in `PERSON_FUNCTIONS`, plus `person5_share_sold` and `cash_out_with_refund` (Persons 4 and 5).
 - `broker_fees`, `money_at`: the monthly broker fee, subtracted from each person's cash-out value.
 - `print_table`, `plot`, `main`.
 
@@ -127,7 +149,7 @@ Each person is a function `personN(t, yields, inflation)` that returns **the mon
 
 ## Reference results (regression tests)
 
-The results below use `MONTHLY_FEE = 0`. With the fee on, every value at year n is lower by exactly `12 * n * MONTHLY_FEE` (e.g. with fee 15, year 5 is 900 lower: P2 = 13,674).
+The results below use `MONTHLY_FEE = 0` and **no trade fees** (`TRADE_FEE_RATE = 0`, `MIN_TRADE_FEE = 0`). With the monthly fee on, every value at year n is lower by exactly `12 * n * MONTHLY_FEE` (e.g. with fee 15, year 5 is 900 lower: P2 = 13,674).
 
 Defaults (K = 0, `VALUE_TODAY` = 1000, yield 1.8, inflation 1.1, tax 25%, break 175, 6-month delay, interest 1.04):
 
@@ -142,12 +164,25 @@ Defaults (K = 0, `VALUE_TODAY` = 1000, yield 1.8, inflation 1.1, tax 25%, break 
 Other checks:
 - Defaults with `REFUND_INTEREST = 1.05` → P4 year 5 = 14,558.
 - `TAX_BREAK = 87.5` → year 5: P3 14,110, P4 13,971, P5 14,564 (P1, P2 unchanged).
-- `TAX_BREAK = 0` → P3 = P4 = P1 after year 1, and P5 = P2.
+- `TAX_BREAK = 0` → P3 = P4 every year (both equal P1 at years 1 and 2), and P5 = P2.
 - `REFUND_DELAY_MONTHS = 0` → P4 = P3.
 - K = 3, `VALUE_TODAY = 5832` (= 1000 × 1.8³), break 175 → year 1: P1 = P2 = 8,239, P3 = P4 = P5 = 8,414; year 5: 57,451 / 83,186 / 69,327 / 69,049 / 83,164.
 - Same with `TAX_BREAK = 10**9` → year 5: 57,451 / 83,186 / 86,492 / 82,906 / 82,906.
 
-Closed-form checks (K = 0, constant yield Y and inflation Z):
+With trade fees on (0.08%, min $4.65; same defaults, `MONTHLY_FEE = 0`; at these amounts the $4.65 minimum applies to every trade):
+
+| Year | P1 | P2 | P3 | P4 | P5 |
+|---|---|---|---|---|---|
+| 1 | 1,622 | 1,622 | 1,795 | 1,795 | 1,795 |
+| 2 | 2,625 | 2,729 | 2,908 | 2,856 | 2,856 |
+| 3 | 4,256 | 4,703 | 4,891 | 4,798 | 4,798 |
+| 4 | 6,905 | 8,233 | 8,424 | 8,256 | 8,256 |
+| 5 | 11,206 | 14,563 | 14,744 | 14,441 | 14,441 |
+
+Hand checks: P2 year 1 = 1800 − 4.65 − 0.25 × (1800 − 4.65 − 1100) = 1,621.51. P3 year 1 = 1800 − 4.65 = 1,795.35 (the break covers the whole tax).
+Person 5's share check: the tax on the part sold at `t = 1` must equal the discount exactly (in both fee cases).
+
+Closed-form checks (K = 0, constant yield Y and inflation Z, no trade fees):
 - Person 1 grows by `Y - TAX_RATE*(Y - Z)` per year: with Y = 1.8 and Z = 1.1 that's `1.625`, so he has `1000 * 1.625^n`.
 - Person 2 = `A - 0.25*(A - 1000*1.1^n)` where `A = 1000*1.8^n`.
 
