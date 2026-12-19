@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# IDE
+.idea/
+.vscode/
+
+# Personal documents - never commit
+*.pdf
+*.xlsx
+*.xls
+*.csv
