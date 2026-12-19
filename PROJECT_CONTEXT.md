@@ -57,6 +57,15 @@ When part of a holding is sold, each dollar sold carries the **same proportion o
 
 ---
 
+## Broker fee
+
+- `MONTHLY_FEE` (default 15) is a broker fee in dollars, charged **once per person** at the end of every month since `t = 0`. It's a fixed nominal amount, not adjusted for inflation.
+- It's paid **from outside the account**: it doesn't reduce the invested money or change the tax. At time t each person's cash-out value goes down by `MONTHLY_FEE * full_months_since_today` (`broker_fees(t)`).
+- Because every person pays the same amount, it shifts every person equally and doesn't change the gaps or the ranking.
+- It's applied in `money_at(p, t, ...)`, which `main` uses for both the table and the chart. The `personN` functions themselves don't include the fee.
+
+---
+
 ## The persons
 
 Each person is a function `personN(t, yields, inflation)` that returns **the money he would have after tax if he cashed out everything at time `t`**. This "cash-out value" is what the table and chart show. Before `t = 1`, every person equals Person 2.
@@ -111,11 +120,14 @@ Each person is a function `personN(t, yields, inflation)` that returns **the mon
 - `first_sale_tax_discount`: the discount actually used at `t = 1`.
 - `refund_value`: value of the delayed refund at time `t` (Persons 4 and 5).
 - `person1` ... `person5`, registered in `PERSON_FUNCTIONS`.
+- `broker_fees`, `money_at`: the monthly broker fee, subtracted from each person's cash-out value.
 - `print_table`, `plot`, `main`.
 
 ---
 
 ## Reference results (regression tests)
+
+The results below use `MONTHLY_FEE = 0`. With the fee on, every value at year n is lower by exactly `12 * n * MONTHLY_FEE` (e.g. with fee 15, year 5 is 900 lower: P2 = 13,674).
 
 Defaults (K = 0, `VALUE_TODAY` = 1000, yield 1.8, inflation 1.1, tax 25%, break 175, 6-month delay, interest 1.04):
 

@@ -36,6 +36,7 @@ INFLATION = 1.03                    # 7. yearly inflation factor, or a list per 
 REFUND_INTEREST = 1.04              # 8. tax authority simple interest: after K years the refund grows by (1 + 0.04*K)
 PERSONS = [1, 2, 3, 4, 5]           # 9. which persons to simulate, e.g. [2, 3]
 YEARS_BEFORE_TODAY = 3              # 10. K: how many years before today the money was invested
+MONTHLY_FEE = 15                    # 11. broker fee in dollars, paid from outside the account at the end of every month since t = 0
 TAX_RATE = 0.25                     # tax on the real gain
 # Note: the inflation of the past K years is needed for the tax (the real gain
 #       is measured from t = -K). It uses INFLATION, or the first value of the
@@ -182,6 +183,18 @@ def person5(t, yields, inflation):
 PERSON_FUNCTIONS = {1: person1, 2: person2, 3: person3, 4: person4, 5: person5}
 
 
+def broker_fees(t):
+    """Total broker fees paid by time t: MONTHLY_FEE for every full month since today.
+    Paid from outside the account, so it does not change the investment or the tax."""
+    months = int(t * 12 + 1e-9)  # the 1e-9 avoids rounding errors like 6.9999999 months
+    return MONTHLY_FEE * months
+
+
+def money_at(p, t, yields, inflation):
+    """Money person p has at time t if he cashes out, after paying the broker fees."""
+    return PERSON_FUNCTIONS[p](t, yields, inflation) - broker_fees(t)
+
+
 # ---------------------------- output ----------------------------
 
 def print_table(results):
@@ -217,13 +230,13 @@ def main():
     inflation = per_year_list(INFLATION, YEARS)
 
     # Table: one value per full year from today (t = 1 ... YEARS)
-    results = {p: {year: PERSON_FUNCTIONS[p](year, yields, inflation) for year in range(1, YEARS + 1)}
+    results = {p: {year: money_at(p, year, yields, inflation) for year in range(1, YEARS + 1)}
                for p in PERSONS}
     print_table(results)
 
     # Plot: one point per month from today, so the refunds show up when they arrive
     times = [m / 12 for m in range(YEARS * 12 + 1)]
-    curves = {p: [PERSON_FUNCTIONS[p](t, yields, inflation) for t in times] for p in PERSONS}
+    curves = {p: [money_at(p, t, yields, inflation) for t in times] for p in PERSONS}
     plot(curves, times)
 
 
