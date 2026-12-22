@@ -673,11 +673,10 @@ def compute_results():
 
     Returns:
         tuple: (results, times, curves)
-            results (dict[int, dict[int, float]]): results[p][year] is person p's
-                cash-out value at each full year 1 to YEARS (for the table).
+            results (dict[int, dict[int, float]]): results[p][year] is person p's cash-out value at each full year 1 to
+                YEARS (for the table).
             times (list[float]): one time per month from today, in years (for the chart).
-            curves (dict[int, list[float]]): curves[p] is person p's cash-out
-                value at each time in `times`.
+            curves (dict[int, list[float]]): curves[p] is person p's cash-out value at each time in `times`.
     """
     yields = per_year_list(YIELD, YEARS)
     inflation = per_year_list(INFLATION, YEARS)
@@ -694,8 +693,7 @@ def compute_results():
 
 def run_comparison():
     """
-    Run the comparison with the current settings: print the yearly table in
-    the terminal and show the monthly chart.
+    Run the comparison with the current settings: print the yearly table in the terminal and show the monthly chart.
 
     Returns:
         None
@@ -707,8 +705,8 @@ def run_comparison():
 
 def main():
     """
-    Run the comparison with the settings at the top of the file (no questions).
-    To enter the investor's details in a window, run gui.py instead.
+    Run the comparison with the settings at the top of the file (no questions). To enter the investor's details in a
+    window, run gui.py instead.
 
     Returns:
         None
