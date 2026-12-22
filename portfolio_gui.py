@@ -1,0 +1,834 @@
+"""
+A window for portfolio mode (see portfolio.py): the investor enters his own history and sees what he has today
+and a future simulation.
+
+Left side, three tabs:
+    1. Transactions: buys, sells and withdrawals (a list, and a form to add / update / delete a row).
+    2. Tax breaks: one per year, with the date the refund arrived (if it did).
+    3. Today and future: today's price and the future yield of each stock held, how many years to simulate, and
+       the stock the cash is invested in. The Run button is under the tabs.
+Right side: the results (today's summary, a table per stock, the yearly future values and a chart).
+
+If a field is empty or invalid, a red message under it says what is wrong, and nothing the user typed is erased.
+
+Run with:  python portfolio_gui.py
+"""
+
+import tkinter as tk
+from datetime import date
+from tkinter import filedialog
+from tkinter import font as tkfont
+from tkinter import ttk
+
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
+from matplotlib.figure import Figure
+from tkcalendar import DateEntry
+
+import investment_comparison as ic
+import portfolio as pf
+
+ROW_TYPES = ["Buy", "Sell", "Withdraw"]
+
+
+def money(value):
+    """
+    Format dollars for the screen.
+
+    Args:
+        value (float): dollars.
+
+    Returns:
+        str: e.g. "$12,345".
+    """
+    return f"${value:,.0f}"
+
+
+def parse_date(text, latest=None):
+    """
+    Read a date typed as YYYY-MM-DD.
+
+    Args:
+        text (str): what the user typed (or the calendar filled in).
+        latest (date or None): the latest date allowed, or None for no limit.
+
+    Returns:
+        date: the date.
+
+    Raises:
+        ValueError: with a message for the user, if the text is not a valid date.
+    """
+    try:
+        day = date.fromisoformat(text.strip())
+    except ValueError:
+        raise ValueError("Please enter a date as YYYY-MM-DD.")
+    if latest is not None and day > latest:
+        raise ValueError("The date can't be in the future.")
+    return day
+
+
+class PortfolioApp:
+    """The window: input tabs on the left, the results on the right."""
+
+    def __init__(self, root, today=None):
+        """
+        Build the window.
+
+        Args:
+            root (tk.Tk): the main window.
+            today (date or None): today's date (None: the real date; tests can pass another one).
+        """
+        self.root = root
+        self.today = today or date.today()
+        root.title("My portfolio")
+        self.rows = []          # Buy, Sell and Withdraw rows, sorted by date (same date: in the order entered)
+        self.tax_breaks = []    # TaxBreak rows, sorted by year
+        self.price_vars = {}    # stock -> tk.StringVar with today's price (kept even if the stock is sold)
+        self.yield_vars = {}    # stock -> tk.StringVar with the future yield
+        self.errors = {}        # field name -> red ttk.Label
+
+        style = ttk.Style()
+        style.configure("Error.TLabel", foreground="red")
+        self.bold_font = tkfont.nametofont("TkDefaultFont").copy()  # kept in self, see gui.py
+        self.bold_font.configure(weight="bold")
+        style.configure("Bold.TLabel", font=self.bold_font)
+
+        left = ttk.Frame(root, padding=10)
+        left.grid(row=0, column=0, sticky="ns")
+        self.tabs = ttk.Notebook(left)
+        self.tabs.pack(fill="both", expand=True)
+        self.build_transactions_tab()
+        self.build_tax_breaks_tab()
+        self.build_future_tab()
+        self.build_buttons(left)
+
+        results = ttk.LabelFrame(root, text="Results", padding=10)
+        results.grid(row=0, column=1, sticky="nsew", padx=(0, 10), pady=10)
+        root.columnconfigure(1, weight=1)
+        root.rowconfigure(0, weight=1)
+        self.build_results(results)
+
+        self.refresh()
+
+    # ------------------------------ small helpers ------------------------------
+
+    def error_label(self, parent, name, row, column, columnspan=1):
+        """
+        Create an empty red label for the errors of one field.
+
+        Args:
+            parent (tk.Widget): where to put it.
+            name (str): the field's name (key in self.errors).
+            row (int): grid row.
+            column (int): grid column.
+            columnspan (int): grid columns it spans.
+
+        Returns:
+            None
+        """
+        self.errors[name] = ttk.Label(parent, style="Error.TLabel")
+        self.errors[name].grid(row=row, column=column, columnspan=columnspan, sticky="w")
+
+    def show_errors(self, names, problems):
+        """
+        Show the problems under their fields and clear the other fields' errors.
+
+        Args:
+            names (list[str]): the fields of this form.
+            problems (dict[str, str]): field name -> message.
+
+        Returns:
+            None
+        """
+        for name in names:
+            if name in self.errors:
+                self.errors[name].config(text=problems.get(name, ""))
+
+    def make_tree(self, parent, columns, height):
+        """
+        Create a table (ttk.Treeview) with a scrollbar.
+
+        Args:
+            parent (tk.Widget): where to put it.
+            columns (list[tuple[str, int]]): (heading, width) of each column.
+            height (int): how many rows are visible.
+
+        Returns:
+            ttk.Treeview: the table.
+        """
+        frame = ttk.Frame(parent)
+        names = [heading for heading, width in columns]
+        tree = ttk.Treeview(frame, columns=names, show="headings", height=height, selectmode="browse")
+        for heading, width in columns:
+            tree.heading(heading, text=heading)
+            tree.column(heading, width=width, anchor="e" if width < 120 else "w")
+        scrollbar = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=scrollbar.set)
+        tree.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="left", fill="y")
+        frame.pack(fill="both", expand=True)
+        return tree
+
+    def set_entry(self, entry, text):
+        """
+        Replace the text of an entry.
+
+        Args:
+            entry (ttk.Entry): the entry.
+            text (str): the new text.
+
+        Returns:
+            None
+        """
+        entry.delete(0, "end")
+        entry.insert(0, text)
+
+    # ------------------------------ tab 1: transactions ------------------------------
+
+    def build_transactions_tab(self):
+        """
+        Create the transactions list and the form to add / update / delete a row.
+
+        Returns:
+            None
+        """
+        tab = ttk.Frame(self.tabs, padding=10)
+        self.tabs.add(tab, text="1. Transactions")
+
+        self.rows_tree = self.make_tree(tab, [("Date", 90), ("Type", 70), ("Stock", 70), ("Shares", 70),
+                                              ("Price", 80), ("Fee paid", 60), ("Amount", 90)], height=10)
+        self.rows_tree.bind("<<TreeviewSelect>>", lambda event: self.on_row_selected())
+        self.history_errors = ttk.Label(tab, style="Error.TLabel", wraplength=520, justify="left")
+        self.history_errors.pack(anchor="w", pady=(4, 0))
+
+        form = ttk.LabelFrame(tab, text="Transaction", padding=8)
+        form.pack(fill="x", pady=(8, 0))
+        ttk.Label(form, text="Type").grid(row=0, column=0, sticky="w")
+        self.type_box = ttk.Combobox(form, values=ROW_TYPES, state="readonly", width=12)
+        self.type_box.set("Buy")
+        self.type_box.grid(row=0, column=1, sticky="w", padx=8)
+        self.type_box.bind("<<ComboboxSelected>>", lambda event: self.on_type_changed())
+
+        ttk.Label(form, text="Date").grid(row=1, column=0, sticky="w", pady=(4, 0))
+        self.row_date = DateEntry(form, date_pattern="yyyy-mm-dd", maxdate=self.today, width=12)
+        self.row_date.grid(row=1, column=1, sticky="w", padx=8, pady=(4, 0))
+        self.error_label(form, "row_date", 2, 1)
+
+        self.row_entries = {}
+        fields = [("stock", "Stock ID (e.g. VOO)"), ("shares", "Number of shares"),
+                  ("price", "Price per share ($)"), ("amount", "Amount withdrawn ($)")]
+        for i, (name, text) in enumerate(fields):
+            ttk.Label(form, text=text).grid(row=3 + 2 * i, column=0, sticky="w")
+            self.row_entries[name] = ttk.Entry(form, width=15)
+            self.row_entries[name].grid(row=3 + 2 * i, column=1, sticky="w", padx=8)
+            self.error_label(form, f"row_{name}", 4 + 2 * i, 1)
+        self.fee_var = tk.BooleanVar(value=True)
+        self.fee_check = ttk.Checkbutton(
+            form, variable=self.fee_var,
+            text=f"I paid the trade fee ({ic.TRADE_FEE_RATE:.2%}, at least ${ic.MIN_TRADE_FEE})")
+        self.fee_check.grid(row=11, column=0, columnspan=2, sticky="w", pady=(4, 0))
+
+        buttons = ttk.Frame(form)
+        buttons.grid(row=12, column=0, columnspan=2, pady=(8, 0), sticky="w")
+        ttk.Button(buttons, text="Add", command=self.add_row).pack(side="left", padx=(0, 5))
+        ttk.Button(buttons, text="Update selected", command=self.update_row).pack(side="left", padx=5)
+        ttk.Button(buttons, text="Delete selected", command=self.delete_row).pack(side="left", padx=5)
+        self.on_type_changed()
+
+    def on_type_changed(self):
+        """
+        Enable the fields that the chosen type uses (Withdraw: only the amount) and disable the others.
+
+        Returns:
+            None
+        """
+        withdraw = self.type_box.get() == "Withdraw"
+        for name, entry in self.row_entries.items():
+            uses_it = (name == "amount") == withdraw
+            entry.config(state="normal" if uses_it else "disabled")
+        self.fee_check.config(state="disabled" if withdraw else "normal")
+
+    def read_row_form(self):
+        """
+        Check the transaction form and show a red message under each wrong field.
+
+        Returns:
+            Buy, Sell, Withdraw or None: the row if every field is valid, otherwise None.
+        """
+        problems, values = {}, {}
+
+        def check(name, parse):
+            """Run `parse` on the field's text; keep the value or the error message."""
+            try:
+                text = self.row_date.get() if name == "date" else self.row_entries[name].get()
+                values[name] = parse(text)
+            except ValueError as error:
+                problems[f"row_{name}"] = str(error)
+
+        kind = self.type_box.get()
+        check("date", lambda text: parse_date(text, latest=self.today))
+        if kind == "Withdraw":
+            check("amount", lambda text: ic.parse_number(text, minimum=0.01))
+        else:
+            check("stock", self.parse_stock)
+            check("shares", lambda text: ic.parse_number(text, minimum=1e-9))
+            check("price", lambda text: ic.parse_number(text, minimum=1e-9))
+        self.show_errors(["row_date", "row_stock", "row_shares", "row_price", "row_amount"], problems)
+        if problems:
+            self.set_status("Please fix the transaction fields marked in red.", error=True)
+            return None
+        if kind == "Withdraw":
+            return pf.Withdraw(values["date"], values["amount"])
+        row_class = pf.Buy if kind == "Buy" else pf.Sell
+        return row_class(values["date"], values["stock"], values["shares"], values["price"], self.fee_var.get())
+
+    def parse_stock(self, text):
+        """
+        Read a stock ID (spaces removed, upper case).
+
+        Args:
+            text (str): what the user typed.
+
+        Returns:
+            str: the stock ID.
+
+        Raises:
+            ValueError: if it is empty.
+        """
+        stock = text.strip().upper()
+        if stock == "":
+            raise ValueError("Please enter a value.")
+        return stock
+
+    def selected_index(self, tree):
+        """
+        The index of the selected row of a table.
+
+        Args:
+            tree (ttk.Treeview): the table (its row ids are the indexes).
+
+        Returns:
+            int or None: the index, or None if nothing is selected.
+        """
+        selection = tree.selection()
+        return int(selection[0]) if selection else None
+
+    def add_row(self):
+        """Add the transaction in the form (if valid). Returns None."""
+        row = self.read_row_form()
+        if row is not None:
+            self.rows.append(row)
+            self.rows.sort(key=lambda r: r.date)  # stable: the same date keeps the order entered
+            self.refresh()
+
+    def update_row(self):
+        """Replace the selected transaction with the one in the form (if valid). Returns None."""
+        index = self.selected_index(self.rows_tree)
+        if index is None:
+            self.set_status("Select a transaction in the list first.", error=True)
+            return
+        row = self.read_row_form()
+        if row is not None:
+            self.rows[index] = row
+            self.rows.sort(key=lambda r: r.date)
+            self.refresh()
+
+    def delete_row(self):
+        """Delete the selected transaction. Returns None."""
+        index = self.selected_index(self.rows_tree)
+        if index is None:
+            self.set_status("Select a transaction in the list first.", error=True)
+            return
+        del self.rows[index]
+        self.refresh()
+
+    def on_row_selected(self):
+        """Copy the selected transaction into the form, so it can be changed. Returns None."""
+        index = self.selected_index(self.rows_tree)
+        if index is None:
+            return
+        row = self.rows[index]
+        self.type_box.set(type(row).__name__)
+        self.on_type_changed()
+        self.row_date.set_date(row.date)
+        for entry in self.row_entries.values():
+            state = str(entry.cget("state"))
+            entry.config(state="normal")
+            entry.delete(0, "end")
+            entry.config(state=state)
+        if isinstance(row, pf.Withdraw):
+            self.set_entry(self.row_entries["amount"], f"{row.amount:g}")
+        else:
+            self.set_entry(self.row_entries["stock"], row.stock)
+            self.set_entry(self.row_entries["shares"], f"{row.shares:g}")
+            self.set_entry(self.row_entries["price"], f"{row.price:g}")
+            self.fee_var.set(row.fee_paid)
+
+    # ------------------------------ tab 2: tax breaks ------------------------------
+
+    def build_tax_breaks_tab(self):
+        """
+        Create the tax breaks list and its form.
+
+        Returns:
+            None
+        """
+        tab = ttk.Frame(self.tabs, padding=10)
+        self.tabs.add(tab, text="2. Tax breaks")
+        text = (f"A tax break of X$ for year Y gives back min(X, the tax you paid on sales during Y). It is adjusted "
+                f"for inflation plus {ic.REFUND_INTEREST - 1:.0%} simple interest from Dec 31 of Y until it arrives, "
+                f"and then it is added to the account cash. No refund date = not received.")
+        ttk.Label(tab, text=text, wraplength=520, foreground="gray", justify="left").pack(anchor="w", pady=(0, 8))
+        self.breaks_tree = self.make_tree(tab, [("Year", 70), ("Tax break", 100), ("Refund date", 120)], height=6)
+        self.breaks_tree.bind("<<TreeviewSelect>>", lambda event: self.on_break_selected())
+
+        form = ttk.LabelFrame(tab, text="Tax break", padding=8)
+        form.pack(fill="x", pady=(8, 0))
+        ttk.Label(form, text="Year").grid(row=0, column=0, sticky="w")
+        self.break_year = ttk.Entry(form, width=15)
+        self.break_year.grid(row=0, column=1, sticky="w", padx=8)
+        self.error_label(form, "break_year", 1, 1)
+        ttk.Label(form, text="Tax break ($)").grid(row=2, column=0, sticky="w")
+        self.break_amount = ttk.Entry(form, width=15)
+        self.break_amount.grid(row=2, column=1, sticky="w", padx=8)
+        self.error_label(form, "break_amount", 3, 1)
+        self.refund_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(form, text="Refund received (or expected) on", variable=self.refund_var,
+                        command=self.on_refund_ticked).grid(row=4, column=0, sticky="w")
+        self.break_date = DateEntry(form, date_pattern="yyyy-mm-dd", width=12)
+        self.break_date.grid(row=4, column=1, sticky="w", padx=8)
+        self.error_label(form, "break_date", 5, 1)
+
+        buttons = ttk.Frame(form)
+        buttons.grid(row=6, column=0, columnspan=2, pady=(8, 0), sticky="w")
+        ttk.Button(buttons, text="Add", command=self.add_break).pack(side="left", padx=(0, 5))
+        ttk.Button(buttons, text="Update selected", command=self.update_break).pack(side="left", padx=5)
+        ttk.Button(buttons, text="Delete selected", command=self.delete_break).pack(side="left", padx=5)
+        self.on_refund_ticked()
+
+    def on_refund_ticked(self):
+        """Enable the refund date only when the refund box is ticked. Returns None."""
+        self.break_date.config(state="normal" if self.refund_var.get() else "disabled")
+
+    def read_break_form(self):
+        """
+        Check the tax break form and show a red message under each wrong field.
+
+        Returns:
+            TaxBreak or None: the tax break if every field is valid, otherwise None.
+        """
+        problems, values = {}, {}
+        for name, entry, parse in [
+                ("year", self.break_year,
+                 lambda text: ic.parse_number(text, whole=True, minimum=1900, maximum=self.today.year)),
+                ("amount", self.break_amount, lambda text: ic.parse_number(text, minimum=0)),
+                ("date", self.break_date, parse_date)]:
+            if name == "date" and not self.refund_var.get():
+                values["date"] = None
+                continue
+            try:
+                values[name] = parse(entry.get())
+            except ValueError as error:
+                problems[f"break_{name}"] = str(error)
+        if "year" in values and values["date"] is not None and values["date"] <= date(values["year"], 12, 31):
+            problems["break_date"] = f"It must be after {values['year']}-12-31."
+        self.show_errors(["break_year", "break_amount", "break_date"], problems)
+        if problems:
+            self.set_status("Please fix the tax break fields marked in red.", error=True)
+            return None
+        return pf.TaxBreak(values["year"], values["amount"], values["date"])
+
+    def add_break(self):
+        """Add the tax break in the form (if valid). Returns None."""
+        tax_break = self.read_break_form()
+        if tax_break is not None:
+            self.tax_breaks.append(tax_break)
+            self.tax_breaks.sort(key=lambda b: b.year)
+            self.refresh()
+
+    def update_break(self):
+        """Replace the selected tax break with the one in the form (if valid). Returns None."""
+        index = self.selected_index(self.breaks_tree)
+        if index is None:
+            self.set_status("Select a tax break in the list first.", error=True)
+            return
+        tax_break = self.read_break_form()
+        if tax_break is not None:
+            self.tax_breaks[index] = tax_break
+            self.tax_breaks.sort(key=lambda b: b.year)
+            self.refresh()
+
+    def delete_break(self):
+        """Delete the selected tax break. Returns None."""
+        index = self.selected_index(self.breaks_tree)
+        if index is None:
+            self.set_status("Select a tax break in the list first.", error=True)
+            return
+        del self.tax_breaks[index]
+        self.refresh()
+
+    def on_break_selected(self):
+        """Copy the selected tax break into the form. Returns None."""
+        index = self.selected_index(self.breaks_tree)
+        if index is None:
+            return
+        tax_break = self.tax_breaks[index]
+        self.set_entry(self.break_year, str(tax_break.year))
+        self.set_entry(self.break_amount, f"{tax_break.amount:g}")
+        self.refund_var.set(tax_break.refund_date is not None)
+        self.on_refund_ticked()
+        if tax_break.refund_date is not None:
+            self.break_date.set_date(tax_break.refund_date)
+
+    # ------------------------------ tab 3: today and the future ------------------------------
+
+    def build_future_tab(self):
+        """
+        Create the tab for today's prices, the yields and the simulation settings.
+
+        Returns:
+            None
+        """
+        tab = ttk.Frame(self.tabs, padding=10)
+        self.tabs.add(tab, text="3. Today and future")
+        ttk.Label(tab, text="For every stock you hold today: its price today, and its yearly growth factor from "
+                            "today (e.g. 1.07 for 7%, or one per year: 1.05, 1.1, ...).",
+                  wraplength=520, foreground="gray", justify="left").pack(anchor="w")
+        self.stocks_frame = ttk.Frame(tab)  # filled by refresh_stocks()
+        self.stocks_frame.pack(anchor="w", pady=(8, 0))
+
+        settings = ttk.Frame(tab)
+        settings.pack(anchor="w", pady=(12, 0))
+        ttk.Label(settings, text="Years to simulate").grid(row=0, column=0, sticky="w")
+        self.years_entry = ttk.Entry(settings, width=15)
+        self.years_entry.insert(0, str(ic.YEARS))
+        self.years_entry.grid(row=0, column=1, sticky="w", padx=8)
+        self.error_label(settings, "years", 1, 1)
+        ttk.Label(settings, text="Invest the cash (and future refunds) in").grid(row=2, column=0, sticky="w")
+        self.invest_box = ttk.Combobox(settings, state="readonly", width=12)
+        self.invest_box.grid(row=2, column=1, sticky="w", padx=8)
+        self.error_label(settings, "invest_in", 3, 1)
+
+        shared = (f"Shared settings: inflation {ic.INFLATION}, tax {ic.TAX_RATE:.0%}, refund interest "
+                  f"{ic.REFUND_INTEREST}, broker fee ${ic.MONTHLY_FEE}/month (from today), trade fee "
+                  f"{ic.TRADE_FEE_RATE:.2%} (at least ${ic.MIN_TRADE_FEE}).")
+        ttk.Label(tab, text=shared, wraplength=520, foreground="gray", justify="left").pack(anchor="w", pady=(12, 0))
+
+    def refresh_stocks(self, state):
+        """
+        Show one row (price today, yield) for every stock held today. What the user typed for a stock is kept, even
+        if the stock disappears for a while.
+
+        Args:
+            state (pf.State): the account today.
+
+        Returns:
+            None
+        """
+        for widget in self.stocks_frame.winfo_children():
+            widget.destroy()
+        for name in [name for name in self.errors if name.startswith(("price:", "yield:"))]:
+            del self.errors[name]
+
+        stocks = pf.stocks_held(state)
+        if not stocks:
+            ttk.Label(self.stocks_frame, text="You hold no stocks today.").grid(row=0, column=0, sticky="w")
+        else:
+            for column, text in enumerate(["Stock", "Shares", "Price today ($)", "Yearly growth factor"]):
+                ttk.Label(self.stocks_frame, text=text, style="Bold.TLabel").grid(row=0, column=column, sticky="w",
+                                                                                  padx=(0, 10))
+        for i, stock in enumerate(stocks):
+            row = 1 + 2 * i
+            self.price_vars.setdefault(stock, tk.StringVar())
+            self.yield_vars.setdefault(stock, tk.StringVar(value=str(ic.YIELD)))
+            ttk.Label(self.stocks_frame, text=stock).grid(row=row, column=0, sticky="w")
+            ttk.Label(self.stocks_frame, text=f"{pf.shares_held(state.lots, stock):g}").grid(row=row, column=1,
+                                                                                            sticky="w")
+            ttk.Entry(self.stocks_frame, textvariable=self.price_vars[stock], width=14).grid(row=row, column=2,
+                                                                                            sticky="w")
+            ttk.Entry(self.stocks_frame, textvariable=self.yield_vars[stock], width=20).grid(row=row, column=3,
+                                                                                            sticky="w")
+            self.error_label(self.stocks_frame, f"price:{stock}", row + 1, 2)
+            self.error_label(self.stocks_frame, f"yield:{stock}", row + 1, 3)
+
+        self.invest_box.config(values=stocks)
+        if self.invest_box.get() not in stocks:
+            self.invest_box.set(stocks[0] if stocks else "")
+
+    # ------------------------------ buttons, refresh and run ------------------------------
+
+    def build_buttons(self, parent):
+        """
+        Create the Open, Save and Run buttons and the status line under the tabs.
+
+        Args:
+            parent (ttk.Frame): where to put them.
+
+        Returns:
+            None
+        """
+        buttons = ttk.Frame(parent)
+        buttons.pack(pady=(10, 0))
+        ttk.Button(buttons, text="Open...", command=self.open_file).pack(side="left", padx=5)
+        ttk.Button(buttons, text="Save...", command=self.save_file).pack(side="left", padx=5)
+        ttk.Button(buttons, text="Run", command=self.on_run).pack(side="left", padx=5)
+        self.status = ttk.Label(parent, text="Enter your transactions, then fill tab 3 and press Run.",
+                                wraplength=520)
+        self.status.pack(pady=(8, 0))
+
+    def set_status(self, text, error=False):
+        """
+        Show a message in the status line.
+
+        Args:
+            text (str): the message.
+            error (bool): True to show it in red.
+
+        Returns:
+            None
+        """
+        self.status.config(text=text, style="Error.TLabel" if error else "TLabel")
+
+    def history(self):
+        """
+        Run the history with the current rows.
+
+        Returns:
+            pf.State: the account today (with its errors).
+        """
+        return pf.run_history(self.rows, self.tax_breaks, self.today, ic.per_year_list(ic.INFLATION, 1))
+
+    def refresh(self):
+        """
+        Redraw both lists and the stocks of tab 3 after a change, and show the problems in the history.
+
+        Returns:
+            None
+        """
+        self.rows_tree.delete(*self.rows_tree.get_children())
+        for i, row in enumerate(self.rows):
+            if isinstance(row, pf.Withdraw):
+                values = (row.date, "Withdraw", "", "", "", "", f"{row.amount:,.2f}")
+            else:
+                values = (row.date, type(row).__name__, row.stock, f"{row.shares:g}", f"{row.price:,.2f}",
+                          "yes" if row.fee_paid else "no", "")
+            self.rows_tree.insert("", "end", iid=str(i), values=values)
+
+        self.breaks_tree.delete(*self.breaks_tree.get_children())
+        for i, tax_break in enumerate(self.tax_breaks):
+            refund = tax_break.refund_date or "not received"
+            self.breaks_tree.insert("", "end", iid=str(i),
+                                    values=(tax_break.year, f"{tax_break.amount:,.2f}", refund))
+
+        state = self.history()
+        self.history_errors.config(text="\n".join(state.errors))
+        self.refresh_stocks(state)
+        if state.errors:
+            self.set_status(f"There {'is a problem' if len(state.errors) == 1 else 'are problems'} in your "
+                            f"transactions or tax breaks (in red in tab 1).", error=True)
+        else:
+            self.set_status(f"{len(self.rows)} transactions, {len(self.tax_breaks)} tax breaks.")
+
+    def read_future_tab(self, state):
+        """
+        Check tab 3 and show a red message under each wrong field.
+
+        Args:
+            state (pf.State): the account today.
+
+        Returns:
+            tuple or None: (prices_today, yields, invest_in, years) if every field is valid, otherwise None.
+        """
+        problems, values = {}, {}
+        try:
+            values["years"] = ic.parse_number(self.years_entry.get(), whole=True, minimum=1, maximum=ic.max_years())
+        except ValueError as error:
+            problems["years"] = str(error)
+        prices, yields = {}, {}
+        for stock in pf.stocks_held(state):
+            try:
+                prices[stock] = ic.parse_number(self.price_vars[stock].get(), minimum=1e-9)
+            except ValueError as error:
+                problems[f"price:{stock}"] = str(error)
+            try:
+                yields[stock] = ic.parse_yield(self.yield_vars[stock].get(), values.get("years"))
+            except ValueError as error:
+                problems[f"yield:{stock}"] = str(error)
+        invest_in = self.invest_box.get() or None
+        self.show_errors(list(self.errors), problems)
+        if problems:
+            self.set_status(f"Please fix the {len(problems)} field{'s' if len(problems) > 1 else ''} marked in red "
+                            f"in tab 3.", error=True)
+            self.tabs.select(2)
+            return None
+        return prices, yields, invest_in, values["years"]
+
+    def on_run(self):
+        """
+        Check everything; if it is all valid, show today's summary and run the future simulation.
+
+        Returns:
+            None
+        """
+        state = self.history()
+        if state.errors:
+            self.refresh()
+            self.tabs.select(0)
+            return
+        future = self.read_future_tab(state)
+        if future is None:
+            return
+        prices, yields, invest_in, years = future
+        inflation = ic.per_year_list(ic.INFLATION, years)
+        stock_rows, total_today = pf.summary_today(state, prices, inflation)
+        results, times, values = pf.simulate_future(state, prices, yields, invest_in, years)
+        self.show_summary(state, stock_rows, total_today)
+        self.show_future(results, times, values)
+        self.set_status("Done. Change anything and press Run again.")
+
+    # ------------------------------ open and save ------------------------------
+
+    def save_file(self):
+        """Save everything to a JSON file the user chooses. Returns None."""
+        path = filedialog.asksaveasfilename(defaultextension=".json", filetypes=[("Portfolio", "*.json")])
+        if not path:
+            return
+        settings = {"prices": {stock: var.get() for stock, var in self.price_vars.items()},
+                    "yields": {stock: var.get() for stock, var in self.yield_vars.items()},
+                    "years": self.years_entry.get(), "invest_in": self.invest_box.get()}
+        pf.save_portfolio(path, self.rows, self.tax_breaks, settings)
+        self.set_status(f"Saved to {path}.")
+
+    def open_file(self, path=None):
+        """
+        Load a file written by Save (replacing what is on the screen).
+
+        Args:
+            path (str or None): the file (None: ask the user).
+
+        Returns:
+            None
+        """
+        path = path or filedialog.askopenfilename(filetypes=[("Portfolio", "*.json")])
+        if not path:
+            return
+        try:
+            rows, tax_breaks, settings = pf.load_portfolio(path)
+        except ValueError as error:
+            self.set_status(str(error), error=True)
+            return
+        self.rows = sorted(rows, key=lambda r: r.date)
+        self.tax_breaks = sorted(tax_breaks, key=lambda b: b.year)
+        self.price_vars = {stock: tk.StringVar(value=text) for stock, text in settings.get("prices", {}).items()}
+        self.yield_vars = {stock: tk.StringVar(value=text) for stock, text in settings.get("yields", {}).items()}
+        self.set_entry(self.years_entry, settings.get("years", str(ic.YEARS)))
+        self.invest_box.set(settings.get("invest_in", ""))
+        self.refresh()
+
+    # ------------------------------ the results ------------------------------
+
+    def build_results(self, frame):
+        """
+        Create the (empty) summary, the tables and the chart.
+
+        Args:
+            frame (ttk.LabelFrame): the frame to put them in.
+
+        Returns:
+            None
+        """
+        self.summary = ttk.Frame(frame)
+        self.summary.pack(anchor="w")
+
+        tables = ttk.Frame(frame)
+        tables.pack(fill="x", pady=(10, 0))
+        left, right = ttk.Frame(tables), ttk.Frame(tables)
+        left.pack(side="left", fill="both", expand=True)
+        right.pack(side="left", fill="both", expand=True, padx=(10, 0))
+        self.stocks_tree = self.make_tree(left, [("Stock", 70), ("Shares", 70), ("Cost", 90), ("Value today", 90),
+                                                 ("If sold today", 100)], height=6)
+        self.years_tree = self.make_tree(right, [("Year", 50), ("Date", 90), ("If sold then", 100)], height=6)
+
+        self.figure = Figure(figsize=(7, 3.5))
+        self.ax = self.figure.add_subplot()
+        self.ax.set_axis_off()
+        self.ax.text(0.5, 0.5, "Press Run to see the results", ha="center", va="center", color="gray")
+        self.canvas = FigureCanvasTkAgg(self.figure, master=frame)
+        NavigationToolbar2Tk(self.canvas, frame)
+        self.canvas.get_tk_widget().pack(fill="both", expand=True, pady=(10, 0))
+
+    def show_summary(self, state, stock_rows, total_today):
+        """
+        Show the account today: the money in and out, the cash, the stocks, the tax and the refunds.
+
+        Args:
+            state (pf.State): the account today.
+            stock_rows (list[dict]): one dict per stock held (from pf.summary_today).
+            total_today (float): the value if everything is sold today.
+
+        Returns:
+            None
+        """
+        for widget in self.summary.winfo_children():
+            widget.destroy()
+        taxes = ", ".join(f"{year}: {money(tax)}" for year, tax in sorted(state.tax_by_year.items())) or "none"
+        received = ", ".join(f"{year}: {money(paid)} on {day}" for year, day, paid in state.refunds_received)
+        expected = ", ".join(f"{year}: {money(base)} + inflation and interest, on {day}"
+                             for year, base, t_end, t_paid, day in state.pending_refunds) or "none"
+        lines = [
+            ("New money you put in", money(state.deposited)),
+            ("Withdrawn", money(state.withdrawn)),
+            ("Cash in the account", money(state.cash)),
+            ("Stocks value today (before tax)", money(sum(row["value"] for row in stock_rows))),
+            ("If you sell everything today (after fees and tax)", money(total_today)),
+            ("Tax paid on sales", taxes),
+            ("Refunds received", received or "none"),
+            ("Refunds expected", expected),
+        ]
+        for i, (name, value) in enumerate(lines):
+            style = "Bold.TLabel" if i == 4 else "TLabel"
+            ttk.Label(self.summary, text=name, style=style).grid(row=i, column=0, sticky="w", padx=(0, 15))
+            ttk.Label(self.summary, text=value, style=style, wraplength=420).grid(row=i, column=1, sticky="w")
+
+        self.stocks_tree.delete(*self.stocks_tree.get_children())
+        for row in stock_rows:
+            self.stocks_tree.insert("", "end", values=(row["stock"], f"{row['shares']:g}", money(row["cost"]),
+                                                       money(row["value"]), money(row["after_tax"])))
+
+    def show_future(self, results, times, values):
+        """
+        Show the yearly future values and draw the monthly chart.
+
+        Args:
+            results (dict[int, float]): the value at each full year (0 = today).
+            times (list[float]): one time per month from today, in years.
+            values (list[float]): the value at each time.
+
+        Returns:
+            None
+        """
+        self.years_tree.delete(*self.years_tree.get_children())
+        for year, value in results.items():
+            day = f"{self.today.year + year}-{self.today:%m-%d}"  # the same day, `year` years from today
+            self.years_tree.insert("", "end", values=(year, day, money(value)))
+
+        self.ax.clear()
+        self.ax.set_axis_on()
+        pf.draw_portfolio_chart(self.ax, times, values, self.today)
+        self.figure.tight_layout()
+        self.canvas.draw()
+
+
+def main():
+    """
+    Open the window and wait for the user.
+
+    Returns:
+        None
+    """
+    root = tk.Tk()
+    PortfolioApp(root)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

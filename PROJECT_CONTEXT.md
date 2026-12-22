@@ -9,7 +9,7 @@ The main questions:
 - How much is a one-time tax break worth, and does the way it's used (immediate discount, delayed refund, partial sale) change the outcome?
 - How do inflation-indexed taxation, refund delays, refund interest and an earlier purchase date change the ranking?
 
-The model is `investment_comparison.py`, a deliberately simple Python script. It prints a table and shows a matplotlib chart. `gui.py` is a simple window to enter the investor's details and see the results.
+The model is `investment_comparison.py`, a deliberately simple Python script. It prints a table and shows a matplotlib chart. `gui.py` is a simple window to enter the investor's details and see the results. `portfolio.py` and `portfolio_gui.py` are a second mode for a real investor's own history (see "Portfolio mode").
 
 ---
 
@@ -220,6 +220,41 @@ Person 5's share check: the tax on the part sold at `t = 1` must equal the disco
 Closed-form checks (K = 0, constant yield Y and inflation Z, no trade fees):
 - Person 1 grows by `Y - TAX_RATE*(Y - Z)` per year: with Y = 1.8 and Z = 1.1 that's `1.625`, so he has `1000 * 1.625^n`.
 - Person 2 = `A - 0.25*(A - 1000*1.1^n)` where `A = 1000*1.8^n`.
+
+---
+
+## Portfolio mode (`portfolio.py`, `portfolio_gui.py`)
+
+A second, real-world mode: the investor enters **his own history** instead of comparing the 5 persons. The persons' code is unchanged; the portfolio window just doesn't use it. Run with `python portfolio_gui.py` (needs the `tkcalendar` package for the date pickers: `pip install tkcalendar`).
+
+### What the user enters
+- **Transactions** (calendar dates, picked from a drop-down calendar):
+  - **Buy / Sell**: stock ID, number of shares, price per share, and whether he paid the trade fee (ticked → `trade_fee(shares × price)`, i.e. 0.08% with a $4.65 minimum; unticked → 0).
+  - **Withdraw**: an amount of cash taken out of the account.
+- **Tax breaks**: year Y, amount X, and the date the refund arrived or will arrive (optional: no date = not received). One per year.
+- **Today and future**: today's price of every stock held, a yearly growth factor per stock (one number or one per year; the default is `YIELD`), how many years to simulate, and the stock the cash is invested in.
+
+### Rules
+- **Account cash:** the money from a sale (after the sell fee and the tax) stays in the account as cash. A buy uses the account cash first, and only the rest is **new money deposited**. Cash leaves only with a Withdraw row.
+- **FIFO:** a sale takes the oldest purchases (lots) of that stock first. A lot sold in part keeps the rest of its shares and the matching part of its cost. Each lot is taxed with the same tax rule as before: its own cost (buy fee included) and the inflation since its date. All lots of one sale are one trade: one fee, split by value.
+- **Tax break:** refund = `min(X, capital-gains tax paid on sales during calendar year Y)`. It's adjusted for inflation plus simple interest (`REFUND_INTEREST`) **from Dec 31 of Y** until it arrives, and then added to the account cash. The refund date must be after Dec 31 of Y. A refund date after today is "expected": it's counted in the future simulation when it arrives.
+- **Order:** by date. On the same date, refunds come first (a buy that day can use them), then the rows in the order the user entered them.
+- **Inflation:** before today, `INFLATION` (or its first value if it's a list) for every year; after today, `INFLATION` per year. Partial years use fractional powers (days / 365.25).
+- **Future:** the investor holds every stock. Today's cash is invested at t = 0, and each refund when it arrives, in the chosen stock (buy fee paid). The value at time t = sell everything then (one trade per stock, fee + tax), plus cash not invested yet, minus the monthly broker fee from today. Cashing out at the exact moment cash arrives keeps it as cash.
+- Not modelled: loss offsets (a lot without a real gain pays 0 tax, as before), dividends, currencies. A hypothetical cash-out doesn't create new refunds.
+- **Errors** found in the history (selling more shares than held at that date, withdrawing more cash than there is, dates in the future, two tax breaks for one year, a refund date before the end of its year) are listed in red in tab 1, and Run doesn't start until they are fixed.
+
+### Results
+- **Today:** new money put in, withdrawn, cash, stocks value, the value after fees and tax if everything is sold today, the tax paid per year, the refunds received and expected.
+- A table per stock (shares, cost, value today, what is left if sold today), a table per future year (0 = today), and a monthly chart.
+
+### Code
+- `portfolio.py`: the rows (`Buy`, `Sell`, `Withdraw`, `TaxBreak`), `Lot`, `State`; `years_from_today`, `inflation_between`, `refund_paid`; `take_fifo`, `sell_lot_parts`; `check_rows`, `run_history` (the history → `State`); `summary_today`, `money_at`, `simulate_future`, `draw_portfolio_chart`; `save_portfolio`, `load_portfolio` (JSON). It reuses `trade_fee`, `tax_on_sale`, `sell_together`, `bought_holding`, `growth_between`, `broker_fees` and the parse functions from `investment_comparison.py`.
+- `portfolio_gui.py`: `PortfolioApp` with three tabs (Transactions, Tax breaks, Today and future), Open / Save / Run, and the results on the right.
+
+### Checks
+- One lot held, no fees → equals Person 2 (K = 3, `VALUE_TODAY = 5832` → year 5 = 83,186).
+- A FIFO sale over two lots, a buy that uses cash from an earlier sale, refunds (capped at the year's tax, with inflation and interest from Dec 31, none without a date) and the error messages are checked by hand calculations.
 
 ---
 
