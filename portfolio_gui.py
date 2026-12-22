@@ -5,8 +5,8 @@ and a future simulation.
 Left side, three tabs:
     1. Transactions: buys, sells and withdrawals (a list, and a form to add / update / delete a row).
     2. Tax breaks: one per year, with the date the refund arrived (if it did).
-    3. Today and future: today's price and the future yield of each stock held, how many years to simulate, and
-       the stock the cash is invested in. The Run button is under the tabs.
+    3. Today and future: today's price and the future yield of each stock held, and how many years to simulate.
+       The Run button is under the tabs.
 Right side: the results (today's summary, a table per stock, the yearly future values and a chart).
 
 If a field is empty or invalid, a red message under it says what is wrong, and nothing the user typed is erased.
@@ -27,7 +27,7 @@ from tkcalendar import DateEntry
 import investment_comparison as ic
 import portfolio as pf
 
-ROW_TYPES = ["Buy", "Sell", "Withdraw"]
+ROW_TYPES = ["Buy", "Sell", "Deposit", "Withdraw"]
 
 
 def money(value):
@@ -38,9 +38,10 @@ def money(value):
         value (float): dollars.
 
     Returns:
-        str: e.g. "$12,345".
+        str: e.g. "$12,345", or "-$30" for a negative amount.
     """
-    return f"${value:,.0f}"
+    sign = "-" if round(value) < 0 else ""
+    return f"{sign}${abs(value):,.0f}"
 
 
 def parse_date(text, latest=None):
@@ -80,7 +81,7 @@ class PortfolioApp:
         self.root = root
         self.today = today or date.today()
         root.title("My portfolio")
-        self.rows = []          # Buy, Sell and Withdraw rows, sorted by date (same date: in the order entered)
+        self.rows = []          # Buy, Sell, Deposit and Withdraw rows, sorted by date (same date: in the order entered)
         self.tax_breaks = []    # TaxBreak rows, sorted by year
         self.price_vars = {}    # stock -> tk.StringVar with today's price (kept even if the stock is sold)
         self.yield_vars = {}    # stock -> tk.StringVar with the future yield
@@ -215,7 +216,7 @@ class PortfolioApp:
 
         self.row_entries = {}
         fields = [("stock", "Stock ID (e.g. VOO)"), ("shares", "Number of shares"),
-                  ("price", "Price per share ($)"), ("amount", "Amount withdrawn ($)")]
+                  ("price", "Price per share ($)"), ("amount", "Amount ($)")]
         for i, (name, text) in enumerate(fields):
             ttk.Label(form, text=text).grid(row=3 + 2 * i, column=0, sticky="w")
             self.row_entries[name] = ttk.Entry(form, width=15)
@@ -236,23 +237,23 @@ class PortfolioApp:
 
     def on_type_changed(self):
         """
-        Enable the fields that the chosen type uses (Withdraw: only the amount) and disable the others.
+        Enable the fields that the chosen type uses (Deposit and Withdraw: only the amount) and disable the others.
 
         Returns:
             None
         """
-        withdraw = self.type_box.get() == "Withdraw"
+        cash_row = self.type_box.get() in ("Deposit", "Withdraw")
         for name, entry in self.row_entries.items():
-            uses_it = (name == "amount") == withdraw
+            uses_it = (name == "amount") == cash_row
             entry.config(state="normal" if uses_it else "disabled")
-        self.fee_check.config(state="disabled" if withdraw else "normal")
+        self.fee_check.config(state="disabled" if cash_row else "normal")
 
     def read_row_form(self):
         """
         Check the transaction form and show a red message under each wrong field.
 
         Returns:
-            Buy, Sell, Withdraw or None: the row if every field is valid, otherwise None.
+            Buy, Sell, Deposit, Withdraw or None: the row if every field is valid, otherwise None.
         """
         problems, values = {}, {}
 
@@ -266,7 +267,7 @@ class PortfolioApp:
 
         kind = self.type_box.get()
         check("date", lambda text: parse_date(text, latest=self.today))
-        if kind == "Withdraw":
+        if kind in ("Deposit", "Withdraw"):
             check("amount", lambda text: ic.parse_number(text, minimum=0.01))
         else:
             check("stock", self.parse_stock)
@@ -276,8 +277,9 @@ class PortfolioApp:
         if problems:
             self.set_status("Please fix the transaction fields marked in red.", error=True)
             return None
-        if kind == "Withdraw":
-            return pf.Withdraw(values["date"], values["amount"])
+        if kind in ("Deposit", "Withdraw"):
+            row_class = pf.Deposit if kind == "Deposit" else pf.Withdraw
+            return row_class(values["date"], values["amount"])
         row_class = pf.Buy if kind == "Buy" else pf.Sell
         return row_class(values["date"], values["stock"], values["shares"], values["price"], self.fee_var.get())
 
@@ -355,7 +357,7 @@ class PortfolioApp:
             entry.config(state="normal")
             entry.delete(0, "end")
             entry.config(state=state)
-        if isinstance(row, pf.Withdraw):
+        if isinstance(row, (pf.Deposit, pf.Withdraw)):
             self.set_entry(self.row_entries["amount"], f"{row.amount:g}")
         else:
             self.set_entry(self.row_entries["stock"], row.stock)
@@ -503,13 +505,12 @@ class PortfolioApp:
         self.years_entry.insert(0, str(ic.YEARS))
         self.years_entry.grid(row=0, column=1, sticky="w", padx=8)
         self.error_label(settings, "years", 1, 1)
-        ttk.Label(settings, text="Invest the cash (and future refunds) in").grid(row=2, column=0, sticky="w")
-        self.invest_box = ttk.Combobox(settings, state="readonly", width=12)
-        self.invest_box.grid(row=2, column=1, sticky="w", padx=8)
-        self.error_label(settings, "invest_in", 3, 1)
+        ttk.Label(tab, text="The cash stays in the cash account: the monthly broker fee is taken from it at the end "
+                            "of every month and refunds are added when they arrive. A negative balance grows with "
+                            "inflation.", wraplength=520, foreground="gray", justify="left").pack(anchor="w")
 
         shared = (f"Shared settings: inflation {ic.INFLATION}, tax {ic.TAX_RATE:.0%}, refund interest "
-                  f"{ic.REFUND_INTEREST}, broker fee ${ic.MONTHLY_FEE}/month (from today), trade fee "
+                  f"{ic.REFUND_INTEREST}, broker fee ${ic.MONTHLY_FEE}/month, trade fee "
                   f"{ic.TRADE_FEE_RATE:.2%} (at least ${ic.MIN_TRADE_FEE}).")
         ttk.Label(tab, text=shared, wraplength=520, foreground="gray", justify="left").pack(anchor="w", pady=(12, 0))
 
@@ -550,9 +551,6 @@ class PortfolioApp:
             self.error_label(self.stocks_frame, f"price:{stock}", row + 1, 2)
             self.error_label(self.stocks_frame, f"yield:{stock}", row + 1, 3)
 
-        self.invest_box.config(values=stocks)
-        if self.invest_box.get() not in stocks:
-            self.invest_box.set(stocks[0] if stocks else "")
 
     # ------------------------------ buttons, refresh and run ------------------------------
 
@@ -606,8 +604,8 @@ class PortfolioApp:
         """
         self.rows_tree.delete(*self.rows_tree.get_children())
         for i, row in enumerate(self.rows):
-            if isinstance(row, pf.Withdraw):
-                values = (row.date, "Withdraw", "", "", "", "", f"{row.amount:,.2f}")
+            if isinstance(row, (pf.Deposit, pf.Withdraw)):
+                values = (row.date, type(row).__name__, "", "", "", "", f"{row.amount:,.2f}")
             else:
                 values = (row.date, type(row).__name__, row.stock, f"{row.shares:g}", f"{row.price:,.2f}",
                           "yes" if row.fee_paid else "no", "")
@@ -636,7 +634,7 @@ class PortfolioApp:
             state (pf.State): the account today.
 
         Returns:
-            tuple or None: (prices_today, yields, invest_in, years) if every field is valid, otherwise None.
+            tuple or None: (prices_today, yields, years) if every field is valid, otherwise None.
         """
         problems, values = {}, {}
         try:
@@ -653,14 +651,13 @@ class PortfolioApp:
                 yields[stock] = ic.parse_yield(self.yield_vars[stock].get(), values.get("years"))
             except ValueError as error:
                 problems[f"yield:{stock}"] = str(error)
-        invest_in = self.invest_box.get() or None
         self.show_errors(list(self.errors), problems)
         if problems:
             self.set_status(f"Please fix the {len(problems)} field{'s' if len(problems) > 1 else ''} marked in red "
                             f"in tab 3.", error=True)
             self.tabs.select(2)
             return None
-        return prices, yields, invest_in, values["years"]
+        return prices, yields, values["years"]
 
     def on_run(self):
         """
@@ -677,10 +674,10 @@ class PortfolioApp:
         future = self.read_future_tab(state)
         if future is None:
             return
-        prices, yields, invest_in, years = future
+        prices, yields, years = future
         inflation = ic.per_year_list(ic.INFLATION, years)
         stock_rows, total_today = pf.summary_today(state, prices, inflation)
-        results, times, values = pf.simulate_future(state, prices, yields, invest_in, years)
+        results, times, values = pf.simulate_future(state, prices, yields, years, self.today)
         self.show_summary(state, stock_rows, total_today)
         self.show_future(results, times, values)
         self.set_status("Done. Change anything and press Run again.")
@@ -694,7 +691,7 @@ class PortfolioApp:
             return
         settings = {"prices": {stock: var.get() for stock, var in self.price_vars.items()},
                     "yields": {stock: var.get() for stock, var in self.yield_vars.items()},
-                    "years": self.years_entry.get(), "invest_in": self.invest_box.get()}
+                    "years": self.years_entry.get()}
         pf.save_portfolio(path, self.rows, self.tax_breaks, settings)
         self.set_status(f"Saved to {path}.")
 
@@ -721,7 +718,6 @@ class PortfolioApp:
         self.price_vars = {stock: tk.StringVar(value=text) for stock, text in settings.get("prices", {}).items()}
         self.yield_vars = {stock: tk.StringVar(value=text) for stock, text in settings.get("yields", {}).items()}
         self.set_entry(self.years_entry, settings.get("years", str(ic.YEARS)))
-        self.invest_box.set(settings.get("invest_in", ""))
         self.refresh()
 
     # ------------------------------ the results ------------------------------
@@ -775,8 +771,9 @@ class PortfolioApp:
         expected = ", ".join(f"{year}: {money(base)} + inflation and interest, on {day}"
                              for year, base, t_end, t_paid, day in state.pending_refunds) or "none"
         lines = [
-            ("New money you put in", money(state.deposited)),
+            ("Deposited", money(state.deposited)),
             ("Withdrawn", money(state.withdrawn)),
+            ("Broker fees paid (from the cash account)", money(state.fees_paid)),
             ("Cash in the account", money(state.cash)),
             ("Stocks value today (before tax)", money(sum(row["value"] for row in stock_rows))),
             ("If you sell everything today (after fees and tax)", money(total_today)),
@@ -785,7 +782,7 @@ class PortfolioApp:
             ("Refunds expected", expected),
         ]
         for i, (name, value) in enumerate(lines):
-            style = "Bold.TLabel" if i == 4 else "TLabel"
+            style = "Bold.TLabel" if name.startswith("If you sell") else "TLabel"
             ttk.Label(self.summary, text=name, style=style).grid(row=i, column=0, sticky="w", padx=(0, 15))
             ttk.Label(self.summary, text=value, style=style, wraplength=420).grid(row=i, column=1, sticky="w")
 

@@ -2,26 +2,31 @@
 Portfolio mode: simulate a real investor's own history and future.
 
 The investor enters what he really did:
+    Deposit / Withdraw rows: date and amount of cash put into / taken out of the cash account.
     Buy / Sell rows: date, stock ID, number of shares, price per share, and whether he paid the trade fee.
-    Withdraw rows: date and amount of cash taken out of the account.
     Tax breaks: year Y, amount X, and the date the refund arrived (no date = not received).
 
 Rules:
-    - Account cash: the money from a sale (after the sell fee and the tax) stays in the account as cash. A buy uses
-      the account cash first; only the rest is new money deposited. Cash leaves only with a Withdraw row.
+    - Everything goes through the cash account. A deposit adds to it. A buy is paid from it (price + buy fee) and
+      can't cost more than the cash there. A sale (after the sell fee and the tax) and a refund are added to it.
+      A withdraw takes cash out and can't take more than there is.
+    - The monthly broker fee (MONTHLY_FEE) is taken from the cash account on the last day of every month, from the
+      month of the first deposit on (in the past and in the future). The balance may go negative; a negative balance
+      grows with inflation, like a loan. Positive cash earns nothing.
     - Selling is FIFO: the oldest purchase of that stock is sold first. Each purchase (lot) is taxed with its own cost
       (buy fee included) and the inflation since its date (same tax rule as investment_comparison.py).
     - A tax break of X for year Y gives back min(X, the tax paid on sales during Y). It is adjusted for inflation and
-      simple interest from Dec 31 of Y until it arrives, and then it is added to the account cash.
-    - Future: every stock held today grows by its own yearly yield. The cash in the account today and every refund
-      that arrives later are invested in one stock the investor picks (paying the buy fee). The value shown is what
-      he would have after tax if he sold everything at that moment, minus the monthly broker fees from today.
+      simple interest from Dec 31 of Y until it arrives, and then it is added to the cash account.
+    - Future: every stock held today grows by its own yearly yield. The cash stays in the cash account (the fees keep
+      coming out of it, refunds are added when they arrive). The value shown is what he would have after tax if he
+      sold every stock at that moment, plus the cash account.
 
 Times: rows use calendar dates. Inside the code a time is in years from today (negative = in the past).
 The shared settings (INFLATION, TAX_RATE, REFUND_INTEREST, MONTHLY_FEE, trade fees) are the ones in
 investment_comparison.py. Past inflation (before today) uses INFLATION, or its first value if it is a list.
 """
 
+import calendar
 import json
 from dataclasses import dataclass, field
 from datetime import date
@@ -54,6 +59,13 @@ class Sell:
 
 
 @dataclass
+class Deposit:
+    """Cash put into the account: `amount` dollars on `date`."""
+    date: date
+    amount: float
+
+
+@dataclass
 class Withdraw:
     """Cash taken out of the account: `amount` dollars on `date`."""
     date: date
@@ -73,13 +85,13 @@ def describe(row):
     A short text that names a row, used in error messages.
 
     Args:
-        row (Buy, Sell, Withdraw or TaxBreak): the row.
+        row (Buy, Sell, Deposit, Withdraw or TaxBreak): the row.
 
     Returns:
         str: e.g. "Sell of 10 AAPL on 2024-03-01".
     """
-    if isinstance(row, Withdraw):
-        return f"Withdraw of ${row.amount:,.2f} on {row.date}"
+    if isinstance(row, (Deposit, Withdraw)):
+        return f"{type(row).__name__} of ${row.amount:,.2f} on {row.date}"
     if isinstance(row, TaxBreak):
         return f"Tax break for {row.year}"
     kind = "Buy" if isinstance(row, Buy) else "Sell"
@@ -154,6 +166,48 @@ def refund_paid(base, t_year_end, t_paid, inflation):
         return base
     interest_rate = ic.REFUND_INTEREST - 1
     return base * inflation_between(t_year_end, t_paid, inflation) * (1 + interest_rate * waited)
+
+
+# ---------------------------- the cash account ----------------------------
+
+def month_ends(first_day, last_day):
+    """
+    The last day of every month, from the month of `first_day` up to `last_day` (the days when the monthly broker
+    fee is taken).
+
+    Args:
+        first_day (date): a day in the first month.
+        last_day (date): the latest day allowed.
+
+    Returns:
+        list[date]: e.g. [2024-01-31, 2024-02-29, 2024-03-31, ...].
+    """
+    days = []
+    year, month = first_day.year, first_day.month
+    while True:
+        end = date(year, month, calendar.monthrange(year, month)[1])
+        if end > last_day:
+            return days
+        days.append(end)
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+
+
+def grow_cash(cash, t_from, t_to, inflation):
+    """
+    The cash account after some time: a negative balance (a debt) grows with inflation, positive cash stays the same.
+
+    Args:
+        cash (float): the balance at t_from.
+        t_from (float): start time in years from today.
+        t_to (float): end time in years from today (>= t_from).
+        inflation (list[float]): yearly inflation factors from today.
+
+    Returns:
+        float: the balance at t_to.
+    """
+    if cash < 0:
+        return cash * inflation_between(t_from, t_to, inflation)
+    return cash
 
 
 # ---------------------------- lots and sales ----------------------------
@@ -238,9 +292,11 @@ def take_fifo(lots, stock, shares):
 class State:
     """The account today, after the whole history."""
     lots: list = field(default_factory=list)            # list[Lot], oldest first
-    cash: float = 0.0                                   # cash in the account
-    deposited: float = 0.0                              # new money put in by the investor
+    cash: float = 0.0                                   # the cash account today (may be negative)
+    deposited: float = 0.0                              # money deposited by the investor
     withdrawn: float = 0.0                              # cash taken out
+    fees_paid: float = 0.0                              # monthly broker fees taken from the cash account
+    opened: bool = False                                # True once there was a deposit (the fees start then)
     tax_by_year: dict = field(default_factory=dict)     # tax paid on sales, per calendar year
     refunds_received: list = field(default_factory=list)  # (year, date, dollars paid)
     pending_refunds: list = field(default_factory=list)   # (year, base, t_year_end, t_paid, date): after today
@@ -253,7 +309,7 @@ def check_rows(rows, tax_breaks, today):
     refund dates after the end of their tax year.
 
     Args:
-        rows (list): Buy, Sell and Withdraw rows.
+        rows (list): Buy, Sell, Deposit and Withdraw rows.
         tax_breaks (list[TaxBreak]): the tax breaks.
         today (date): today's date.
 
@@ -278,14 +334,16 @@ def check_rows(rows, tax_breaks, today):
 
 def run_history(rows, tax_breaks, today, inflation):
     """
-    Go over the history in date order and build the account as it is today. A row that can't be done (selling more
-    shares than held, withdrawing more cash than there is) is skipped and reported in `errors`.
+    Go over the history in date order and build the account as it is today. A row that can't be done (buying for
+    more than the cash, selling more shares than held, withdrawing more cash than there is) is skipped and reported
+    in `errors`.
 
     Order: by date; on the same date, refunds first (so a buy that day can use them), then the rows in the order the
-    user entered them.
+    user entered them, then the monthly fee (it is taken at the end of the day). Between events, a negative cash
+    balance grows with inflation.
 
     Args:
-        rows (list): Buy, Sell and Withdraw rows, in the order the user entered them.
+        rows (list): Buy, Sell, Deposit and Withdraw rows, in the order the user entered them.
         tax_breaks (list[TaxBreak]): the tax breaks.
         today (date): today's date.
         inflation (list[float]): yearly inflation factors from today.
@@ -295,30 +353,48 @@ def run_history(rows, tax_breaks, today, inflation):
     """
     state = State(errors=check_rows(rows, tax_breaks, today))
 
-    # Events: (date, 0 for a refund / 1 for a row, entry order, the row or tax break)
-    events = [(row.date, 1, i, row) for i, row in enumerate(rows)]
+    # Events: (date, 0 for a refund / 1 for a row / 2 for the monthly fee, entry order, the item)
+    events = [(row.date, 1, i, row) for i, row in enumerate(rows) if row.date <= today]
     for i, tax_break in enumerate(tax_breaks):
         if tax_break.refund_date is not None:
             events.append((tax_break.refund_date, 0, i, tax_break))
+    deposit_days = [row.date for row in rows if isinstance(row, Deposit) and row.date <= today]
+    if deposit_days:
+        state.opened = True
+        events += [(day, 2, 0, "fee") for day in month_ends(min(deposit_days), today)]
     events.sort(key=lambda event: event[:3])
 
+    t_last = None  # the time of the previous event (the cash before the first event is 0)
     for day, kind, i, item in events:
         t = years_from_today(day, today)
+        if isinstance(item, TaxBreak) and day > today:
+            refund = min(item.amount, state.tax_by_year.get(item.year, 0))
+            state.pending_refunds.append((item.year, refund, year_end(item.year, today), t, day))  # in the future
+            continue
+        if t_last is not None:
+            state.cash = grow_cash(state.cash, t_last, t, inflation)
+        t_last = t
+
         if isinstance(item, TaxBreak):
             refund = min(item.amount, state.tax_by_year.get(item.year, 0))
-            t_end = year_end(item.year, today)
-            if day > today:
-                state.pending_refunds.append((item.year, refund, t_end, t, day))  # arrives in the future
-            elif refund > 0:
-                paid = refund_paid(refund, t_end, t, inflation)
+            if refund > 0:
+                paid = refund_paid(refund, year_end(item.year, today), t, inflation)
                 state.cash += paid
                 state.refunds_received.append((item.year, day, paid))
+        elif item == "fee":
+            state.cash -= ic.MONTHLY_FEE
+            state.fees_paid += ic.MONTHLY_FEE
+        elif isinstance(item, Deposit):
+            state.cash += item.amount
+            state.deposited += item.amount
         elif isinstance(item, Buy):
             value = item.shares * item.price
             cost = value + (ic.trade_fee(value) if item.fee_paid else 0)
-            from_cash = min(state.cash, cost)
-            state.cash -= from_cash
-            state.deposited += cost - from_cash
+            if cost > state.cash + 1e-9:
+                state.errors.append(f"{describe(item)}: it costs ${cost:,.2f} but there is only "
+                                    f"${state.cash:,.2f} cash in the account then.")
+                continue
+            state.cash -= cost
             state.lots.append(Lot(item.stock, item.shares, cost, t))
         elif isinstance(item, Sell):
             held = shares_held(state.lots, item.stock)
@@ -338,6 +414,9 @@ def run_history(rows, tax_breaks, today, inflation):
                 continue
             state.cash -= item.amount
             state.withdrawn += item.amount
+
+    if t_last is not None:
+        state.cash = grow_cash(state.cash, t_last, 0, inflation)  # until today
     return state
 
 
@@ -405,47 +484,86 @@ def summary_today(state, prices_today, inflation):
     return rows, state.cash + sum(row["after_tax"] for row in rows)
 
 
-def money_at(t, state, prices_today, yields, invest_in, inflation):
+def cash_at(t, state, fee_times, inflation):
     """
-    What the investor has at time t >= 0 if he sells everything then (after the fees and the tax, minus the monthly
-    broker fees since today). He holds every stock; the cash of today is invested at t = 0 in `invest_in` and each
-    refund is invested there when it arrives. Cashing out exactly when cash arrives keeps it as cash.
+    The cash account at time t >= 0. It starts from today's cash; the monthly fees are taken from it and the expected
+    refunds are added when they arrive, and a negative balance grows with inflation in between. A refund that hasn't
+    arrived by t is counted as if it were paid at t.
+
+    Args:
+        t (float): time in years from today (>= 0).
+        state (State): the account today.
+        fee_times (list[float]): the future month ends (in years from today, > 0) when the fee is taken.
+        inflation (list[float]): yearly inflation factors from today.
+
+    Returns:
+        float: the balance in dollars (may be negative).
+    """
+    # (time, 0 for a refund / 1 for a fee, amount): refunds first if they come on the same day
+    events = [(t_fee, 1, -ic.MONTHLY_FEE) for t_fee in fee_times if t_fee <= t]
+    not_arrived = 0.0
+    for year, base, t_end, t_paid, day in state.pending_refunds:
+        if t_paid <= t:
+            events.append((t_paid, 0, refund_paid(base, t_end, t_paid, inflation)))
+        else:
+            not_arrived += refund_paid(base, t_end, t, inflation)
+    events.sort()
+
+    cash, t_last = state.cash, 0.0
+    for t_event, kind, amount in events:
+        cash = grow_cash(cash, t_last, t_event, inflation) + amount
+        t_last = t_event
+    return grow_cash(cash, t_last, t, inflation) + not_arrived
+
+
+def money_at(t, state, prices_today, yields, fee_times, inflation):
+    """
+    What the investor has at time t >= 0 if he sells every stock then (after the trade fees and the tax), plus the
+    cash account (after the monthly fees). He holds every stock until then; the cash is not invested.
 
     Args:
         t (float): time in years from today (>= 0).
         state (State): the account today.
         prices_today (dict[str, float]): today's price per share of every stock held.
         yields (dict[str, list[float]]): yearly growth factors from today, per stock held.
-        invest_in (str or None): the stock the cash is invested in (None: the cash stays cash).
+        fee_times (list[float]): the future month ends (in years from today) when the fee is taken.
         inflation (list[float]): yearly inflation factors from today.
 
     Returns:
         float: dollars.
     """
-    cash = 0.0
     holdings = {stock: [] for stock in yields}  # holdings per stock, each (value, cost, inflation_since_bought)
     for lot in state.lots:
         value = lot.shares * prices_today[lot.stock] * ic.growth_between(yields[lot.stock], 0, t)
         holdings[lot.stock].append((value, lot.cost, inflation_between(lot.t, t, inflation)))
 
-    # cash that comes in: today's cash at t = 0, and each refund when it arrives
-    arrivals = [(0.0, state.cash)]
-    for year, base, t_end, t_paid, day in state.pending_refunds:
-        if base > 0:
-            arrivals.append((t_paid, refund_paid(base, t_end, min(t, t_paid), inflation)))
-    for t_in, amount in arrivals:
-        if invest_in is None or t <= t_in:
-            cash += amount  # not invested (yet): counted as cash
-        else:
-            holdings[invest_in].append(ic.bought_holding(amount, t_in, t, yields[invest_in], inflation))
-
+    money = cash_at(t, state, fee_times, inflation)
     for stock_holdings in holdings.values():
         if stock_holdings:
-            cash += ic.sell_together(stock_holdings)  # one trade per stock
-    return cash - ic.broker_fees(t)
+            money += ic.sell_together(stock_holdings)  # one trade per stock
+    return money
 
 
-def simulate_future(state, prices_today, yields, invest_in, years):
+def future_fee_times(state, today, years):
+    """
+    The month ends after today (up to `years` years) when the monthly fee will be taken.
+
+    Args:
+        state (State): the account today (no fees if there was never a deposit).
+        today (date): today's date.
+        years (int): how many years are simulated.
+
+    Returns:
+        list[float]: times in years from today (> 0 and <= years).
+    """
+    if not state.opened:
+        return []
+    last_day = date(today.year + years + 1, 1, 1)
+    times = [years_from_today(day, today) for day in month_ends(today, last_day)]
+    return [t for t in times if 0 < t <= years]
+
+
+def simulate_future(state, prices_today, yields, years, today):
     """
     The future simulation: the value every month and at every full year.
 
@@ -453,8 +571,8 @@ def simulate_future(state, prices_today, yields, invest_in, years):
         state (State): the account today.
         prices_today (dict[str, float]): today's price per share of every stock held.
         yields (dict[str, float or list[float]]): yearly growth factor (or one per year) per stock held.
-        invest_in (str or None): the stock the cash is invested in (None: the cash stays cash).
         years (int): how many years to simulate.
+        today (date): today's date (the fees are taken at the end of every calendar month).
 
     Returns:
         tuple: (results, times, values)
@@ -464,9 +582,10 @@ def simulate_future(state, prices_today, yields, invest_in, years):
     """
     inflation = ic.per_year_list(ic.INFLATION, years)
     yield_lists = {stock: ic.per_year_list(factor, years) for stock, factor in yields.items()}
+    fee_times = future_fee_times(state, today, years)
 
     def value_at(t):
-        return money_at(t, state, prices_today, yield_lists, invest_in, inflation)
+        return money_at(t, state, prices_today, yield_lists, fee_times, inflation)
 
     results = {year: value_at(year) for year in range(years + 1)}
     times = [m / 12 for m in range(years * 12 + 1)]
@@ -503,7 +622,7 @@ def save_portfolio(path, rows, tax_breaks, settings):
 
     Args:
         path (str): the file to write.
-        rows (list): Buy, Sell and Withdraw rows.
+        rows (list): Buy, Sell, Deposit and Withdraw rows.
         tax_breaks (list[TaxBreak]): the tax breaks.
         settings (dict): other fields to keep (e.g. today's prices and yields as text).
 
@@ -512,8 +631,9 @@ def save_portfolio(path, rows, tax_breaks, settings):
     """
     data = {"transactions": [], "tax_breaks": [], "settings": settings}
     for row in rows:
-        if isinstance(row, Withdraw):
-            data["transactions"].append({"type": "Withdraw", "date": row.date.isoformat(), "amount": row.amount})
+        if isinstance(row, (Deposit, Withdraw)):
+            data["transactions"].append({"type": type(row).__name__, "date": row.date.isoformat(),
+                                         "amount": row.amount})
         else:
             data["transactions"].append({
                 "type": "Buy" if isinstance(row, Buy) else "Sell", "date": row.date.isoformat(),
@@ -544,8 +664,9 @@ def load_portfolio(path):
         rows = []
         for item in data["transactions"]:
             day = date.fromisoformat(item["date"])
-            if item["type"] == "Withdraw":
-                rows.append(Withdraw(day, float(item["amount"])))
+            if item["type"] in ("Deposit", "Withdraw"):
+                kind = Deposit if item["type"] == "Deposit" else Withdraw
+                rows.append(kind(day, float(item["amount"])))
             else:
                 kind = Buy if item["type"] == "Buy" else Sell
                 rows.append(kind(day, item["stock"], float(item["shares"]), float(item["price"]),
