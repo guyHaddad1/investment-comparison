@@ -8,7 +8,7 @@ The experiment starts now: the first sale is at t = 1.
 Person 1: From t = 1 on, every year he cashes out, pays the tax, and reinvests what is left.
 Person 2: Never sells. Pays the tax once, when he cashes out at the end.
 Person 3: Cashes out at t = 1 with a tax break (the tax is reduced by TAX_BREAK
-          dollars), reinvests everything, then acts like Person 2.
+          shekels), reinvests everything, then acts like Person 2.
 Person 4: Like Person 3, but he first pays the full tax. The tax break comes
           back to him as a refund after a delay (in months), adjusted for
           inflation plus simple interest. He reinvests the refund when it arrives.
@@ -26,7 +26,7 @@ Trade fees: every buy and every sale of stocks worth X costs
 The buy fee is paid from the cash being invested (you buy fewer stocks).
 Cashing out at time t means selling everything at t, so it pays a sell fee too.
 
-All amounts are nominal dollars (not adjusted for inflation).
+All amounts are nominal shekels (not adjusted for inflation).
 """
 
 import matplotlib.pyplot as plt
@@ -36,9 +36,9 @@ INFLATION = 1.03                    # yearly inflation factor, or a list per yea
 TAX_RATE = 0.25                     # tax on the real gain
 REFUND_DELAY_MONTHS = 6             # how long Persons 4 and 5 wait for their refund
 REFUND_INTEREST = 1.04              # tax authority simple interest: after K years the refund grows by (1 + 0.04*K)
-MONTHLY_FEE = 15                    # broker fee in dollars, paid from outside the account at the end of every month since t = 0
+MONTHLY_FEE = 15                    # broker fee in shekels, paid from outside the account at the end of every month since t = 0
 TRADE_FEE_RATE = 0.0008             # fee on every buy or sale: 0.08% of the stocks' value ...
-MIN_TRADE_FEE = 4.65                # ... but at least this many dollars per trade
+MIN_TRADE_FEE = 4.65                # ... but at least this many shekels per trade
 FREE_MONTHS = 24                    # portfolio mode only: months with no monthly fee after opening the account
 # Note: the inflation of the past K years is needed for the tax (the real gain
 #       is measured from t = -K). It uses INFLATION, or the first value of the
@@ -46,12 +46,12 @@ FREE_MONTHS = 24                    # portfolio mode only: months with no monthl
 
 # ======= INVESTOR SETTINGS (asked when the program runs; these are the defaults) =======
 PERSONS = [1, 2, 3, 4, 5]           # which persons to simulate, e.g. [2, 3]
-INITIAL_INVESTMENT = 123099         # dollars invested at t = -K (what you paid, buy fee included)
+INITIAL_INVESTMENT = 123099         # shekels invested at t = -K (what you paid, buy fee included)
 VALUE_TODAY = 165429                # what the investment is worth today (t = 0)
 YEARS_BEFORE_TODAY = 3              # K: how many years before today the money was invested
 YEARS = 5                           # how many years to simulate from today
 YIELD = 1.0903                      # yearly growth factor from today, or a list per year (YEARS values)
-TAX_BREAK = 6534                    # tax discount in dollars at the t = 1 sale: pays max(0, tax - TAX_BREAK)
+TAX_BREAK = 6534                    # tax discount in shekels at the t = 1 sale: pays max(0, tax - TAX_BREAK)
 # ==========================================================================
 
 K = YEARS_BEFORE_TODAY
@@ -110,10 +110,10 @@ def trade_fee(stock_value):
     Fee for buying or selling stocks in one trade: max(TRADE_FEE_RATE * stock_value, MIN_TRADE_FEE).
 
     Args:
-        stock_value (float): dollar value of the stocks bought or sold.
+        stock_value (float): shekel value of the stocks bought or sold.
 
     Returns:
-        float: the fee in dollars (0 if stock_value <= 0, since there is no trade).
+        float: the fee in shekels (0 if stock_value <= 0, since there is no trade).
     """
     if stock_value <= 0:
         return 0  # no trade, no fee
@@ -122,14 +122,14 @@ def trade_fee(stock_value):
 
 def stocks_bought_with(cash):
     """
-    How many dollars of stocks you get when you invest `cash` and the buy fee is paid from it, so that stocks +
+    How many shekels of stocks you get when you invest `cash` and the buy fee is paid from it, so that stocks +
     trade_fee(stocks) = cash.
 
     Args:
-        cash (float): dollars available for the purchase, buy fee included.
+        cash (float): shekels available for the purchase, buy fee included.
 
     Returns:
-        float: dollar value of the stocks bought (0 if the cash doesn't even cover the minimum fee).
+        float: shekel value of the stocks bought (0 if the cash doesn't even cover the minimum fee).
     """
     stocks = cash / (1 + TRADE_FEE_RATE)  # if the fee is the 0.08%
     if TRADE_FEE_RATE * stocks >= MIN_TRADE_FEE:
@@ -169,7 +169,7 @@ def bought_holding(cash, bought_at, t, yields, inflation):
     Stocks bought with cash at some time today or later (paying the buy fee from the cash), as a holding at time t.
 
     Args:
-        cash (float): dollars invested, buy fee included.
+        cash (float): shekels invested, buy fee included.
         bought_at (float): purchase time, in years from today (>= 0).
         t (float): time of the sale, in years from today (>= bought_at).
         yields (list[float]): yearly growth factors from today.
@@ -189,13 +189,13 @@ def tax_on_sale(value, sell_fee, cost, inflation_since_bought):
     TAX_RATE * max(value - sell_fee - cost * inflation_since_bought, 0).
 
     Args:
-        value (float): dollar value of the stocks sold.
+        value (float): shekel value of the stocks sold.
         sell_fee (float): the part of the sell fee paid on these stocks.
-        cost (float): dollars paid for the stocks, buy fee included.
+        cost (float): shekels paid for the stocks, buy fee included.
         inflation_since_bought (float): inflation factor from the purchase to the sale.
 
     Returns:
-        float: the tax in dollars (0 if there is no real gain).
+        float: the tax in shekels (0 if there is no real gain).
     """
     real_gain = value - sell_fee - cost * inflation_since_bought
     return TAX_RATE * max(real_gain, 0)
@@ -211,7 +211,7 @@ def sell_together(holdings):
             the time of the sale.
 
     Returns:
-        float: dollars left after the sell fee and the tax (0 if there is nothing to sell).
+        float: shekels left after the sell fee and the tax (0 if there is nothing to sell).
     """
     total_value = sum(value for value, cost, inflation_since_bought in holdings)
     if total_value <= 0:
@@ -235,7 +235,7 @@ def first_sale_full_tax(yields, inflation):
         inflation (list[float]): yearly inflation factors from today.
 
     Returns:
-        float: the full tax in dollars (the sell fee is deducted from the gain).
+        float: the full tax in shekels (the sell fee is deducted from the gain).
     """
     value, cost, inflation_since_bought = original_holding(1, FIRST_SALE, yields, inflation)
     return tax_on_sale(value, trade_fee(value), cost, inflation_since_bought)
@@ -243,7 +243,7 @@ def first_sale_full_tax(yields, inflation):
 
 def first_sale_tax_discount(yields, inflation):
     """
-    How many dollars of the t = 1 tax the tax break cancels.
+    How many shekels of the t = 1 tax the tax break cancels.
 
     Args:
         yields (list[float]): yearly growth factors from today.
@@ -262,12 +262,12 @@ def refund_paid(refund, t, inflation):
     simple interest.
 
     Args:
-        refund (float): the refund in dollars, as of t = 1.
+        refund (float): the refund in shekels, as of t = 1.
         t (float): payment time in years from today (>= FIRST_SALE).
         inflation (list[float]): yearly inflation factors from today.
 
     Returns:
-        float: dollars paid, refund * inflation_since_t1 * (1 + (REFUND_INTEREST - 1) * years_waited).
+        float: shekels paid, refund * inflation_since_t1 * (1 + (REFUND_INTEREST - 1) * years_waited).
     """
     interest_rate = REFUND_INTEREST - 1
     waited = t - FIRST_SALE
@@ -290,7 +290,7 @@ def person1(t, yields, inflation):
         inflation (list[float]): yearly inflation factors from today.
 
     Returns:
-        float: dollars he has at time t if he cashes out, after tax and trade fees.
+        float: shekels he has at time t if he cashes out, after tax and trade fees.
     """
     if t < FIRST_SALE:
         return person2(t, yields, inflation)
@@ -313,7 +313,7 @@ def person2(t, yields, inflation):
         inflation (list[float]): yearly inflation factors from today.
 
     Returns:
-        float: dollars he has at time t if he cashes out, after tax and the sell fee.
+        float: shekels he has at time t if he cashes out, after tax and the sell fee.
     """
     return sell_together([original_holding(1, t, yields, inflation)])
 
@@ -328,7 +328,7 @@ def person3(t, yields, inflation):
         inflation (list[float]): yearly inflation factors from today.
 
     Returns:
-        float: dollars he has at time t if he cashes out, after tax and trade fees.
+        float: shekels he has at time t if he cashes out, after tax and trade fees.
     """
     if t < FIRST_SALE:
         return person2(t, yields, inflation)
@@ -353,7 +353,7 @@ def person4(t, yields, inflation):
         inflation (list[float]): yearly inflation factors from today.
 
     Returns:
-        float: dollars he has at time t if he cashes out, after tax and trade fees, including the refund (or what it
+        float: shekels he has at time t if he cashes out, after tax and trade fees, including the refund (or what it
         would be if paid now).
     """
     if t < FIRST_SALE:
@@ -375,7 +375,7 @@ def person5(t, yields, inflation):
         inflation (list[float]): yearly inflation factors from today.
 
     Returns:
-        float: dollars he has at time t if he cashes out, after tax and trade fees, including the refund (or what it
+        float: shekels he has at time t if he cashes out, after tax and trade fees, including the refund (or what it
         would be if paid now).
     """
     if t < FIRST_SALE:
@@ -401,7 +401,7 @@ def person5_share_sold(refund, yields, inflation):
     The fee is either the 0.08% or the minimum, so we try the 0.08% first.
 
     Args:
-        refund (float): the tax discount in dollars (the tax the sold part must pay).
+        refund (float): the tax discount in shekels (the tax the sold part must pay).
         yields (list[float]): yearly growth factors from today.
         inflation (list[float]): yearly inflation factors from today.
 
@@ -432,13 +432,13 @@ def cash_out_with_refund(reinvested, other_holdings, refund, t, yields, inflatio
         reinvested (float): cash left from the t = 1 sale, reinvested at t = 1.
         other_holdings (list[tuple[float, float, float]]): stocks never sold, each (value, cost, inflation_since_bought)
             at time t.
-        refund (float): the tax break in dollars, paid back after REFUND_DELAY_MONTHS.
+        refund (float): the tax break in shekels, paid back after REFUND_DELAY_MONTHS.
         t (float): time in years from today (>= FIRST_SALE).
         yields (list[float]): yearly growth factors from today.
         inflation (list[float]): yearly inflation factors from today.
 
     Returns:
-        float: dollars at time t after selling everything (tax and sell fee paid), plus the refund if it hasn't been
+        float: shekels at time t after selling everything (tax and sell fee paid), plus the refund if it hasn't been
         paid and reinvested yet.
     """
     cash = 0
@@ -472,7 +472,7 @@ def broker_fees(t):
         t (float): time in years from today (>= 0).
 
     Returns:
-        float: total fees in dollars (an int if MONTHLY_FEE is an int).
+        float: total fees in shekels (an int if MONTHLY_FEE is an int).
     """
     months = int(t * 12 + 1e-9)  # the 1e-9 avoids rounding errors like 6.9999999 months
     return MONTHLY_FEE * months
@@ -489,7 +489,7 @@ def money_at(p, t, yields, inflation):
         inflation (list[float]): yearly inflation factors from today.
 
     Returns:
-        float: dollars after tax, trade fees and the monthly broker fees.
+        float: shekels after tax, trade fees and the monthly broker fees.
     """
     return PERSON_FUNCTIONS[p](t, yields, inflation) - broker_fees(t)
 
@@ -499,7 +499,7 @@ def money_at(p, t, yields, inflation):
 def print_table(results):
     """
     Print a table to the terminal: one row per year, one column per person,
-    rounded to whole dollars. The largest value in each row is bold.
+    rounded to whole shekels. The largest value in each row is bold.
 
     Args:
         results (dict[int, dict[int, float]]): results[p][year] is person p's
@@ -556,7 +556,7 @@ def draw_chart(ax, curves, times):
     for p, values in curves.items():
         ax.plot(times, values, label=f"Person {p}", linewidth=2)
     ax.set_xlabel(f"Years from today (money invested {K:g} years before today)")  # :g shows 3.0 as 3
-    ax.set_ylabel("Money after tax if cashed out ($)")
+    ax.set_ylabel("Money after tax if cashed out (₪)")
     ax.set_title("Investment comparison")
     ax.legend()
     ax.grid(alpha=0.3)
@@ -645,12 +645,12 @@ def set_investor_settings(persons, initial_investment, value_today, years_before
 
     Args:
         persons (list[int]): which persons to simulate.
-        initial_investment (float): dollars invested at t = -K, fees included.
+        initial_investment (float): shekels invested at t = -K, fees included.
         value_today (float): what the investment is worth today.
         years_before_today (float): K, how many years ago the money was invested.
         years (int): how many years to simulate from today.
         yield_ (float or list[float]): yearly growth factor, or one per year.
-        tax_break (float): tax discount in dollars at the first sale (t = 1).
+        tax_break (float): tax discount in shekels at the first sale (t = 1).
 
     Returns:
         None

@@ -40,19 +40,19 @@ tax          = TAX_RATE * max(taxable_gain, 0)
 - Inflation adjusts the **cost** of the investment, not the gain.
 - If the investment grows less than inflation, the tax is 0. Losses can't be used to offset other gains.
 - For the original investment (bought at `t = -K`), the holding period starts at `-K`. That's why **past inflation is needed even though past yields are not**. Past inflation uses `INFLATION`, or `INFLATION[0]` if it's a list.
-- All amounts are **nominal dollars**. Nothing is converted to today's buying power.
+- All amounts are **nominal shekels**. Nothing is converted to today's buying power.
 
 ### Partial years
 Growth and inflation for part of a year use the matching fractional power, e.g. 6 months of 1.8 = `1.8 ** 0.5`. This is done in `growth_between(factors, t_start, t_end)`, which also supports a different factor for each year.
 
 ### Partial sales
-When part of a holding is sold, each dollar sold carries the **same proportion of cost and gain** as the whole holding. You can't sell "cost first". So selling a share `s` of a holding realizes `s` of its real gain.
+When part of a holding is sold, each shekel sold carries the **same proportion of cost and gain** as the whole holding. You can't sell "cost first". So selling a share `s` of a holding realizes `s` of its real gain.
 
 ---
 
 ## The tax break
 
-- `TAX_BREAK` is a **dollar amount of tax discount**, used **only at the first sale (`t = 1`)**.
+- `TAX_BREAK` is a **shekel amount of tax discount**, used **only at the first sale (`t = 1`)**.
 - If the tax at that sale is `Y`, the person pays `max(0, Y - TAX_BREAK)`.
 - It applies only to persons who sell at `t = 1` and use the break (Persons 3, 4 and 5). Person 1 also sells at `t = 1` but has no break. Person 2 never sells early.
 - `first_sale_tax_discount()` = `min(TAX_BREAK, full tax on selling everything at t = 1)`.
@@ -61,7 +61,7 @@ When part of a holding is sold, each dollar sold carries the **same proportion o
 
 ## Broker fee
 
-- `MONTHLY_FEE` (default 15) is a broker fee in dollars, charged **once per person** at the end of every month since `t = 0`. It's a fixed nominal amount, not adjusted for inflation.
+- `MONTHLY_FEE` (default 15) is a broker fee in shekels, charged **once per person** at the end of every month since `t = 0`. It's a fixed nominal amount, not adjusted for inflation.
 - It's paid **from outside the account** (for the persons; portfolio mode takes it from the cash account, see "Portfolio mode"): it doesn't reduce the invested money or change the tax. At time t each person's cash-out value goes down by `MONTHLY_FEE * full_months_since_today` (`broker_fees(t)`).
 - Because every person pays the same amount, it shifts every person equally and doesn't change the gaps or the ranking.
 - It's applied in `money_at(p, t, ...)`, which `main` uses for both the table and the chart. The `personN` functions themselves don't include the fee.
@@ -70,7 +70,7 @@ When part of a holding is sold, each dollar sold carries the **same proportion o
 
 ## Trade fees (buy and sell)
 
-- Every buy and every sale of stocks worth X costs `trade_fee(X) = max(TRADE_FEE_RATE * X, MIN_TRADE_FEE)` (defaults 0.08% and $4.65). Same rule for buying and selling. The minimum applies to trades below $5,812.50.
+- Every buy and every sale of stocks worth X costs `trade_fee(X) = max(TRADE_FEE_RATE * X, MIN_TRADE_FEE)` (defaults 0.08% and ₪4.65). Same rule for buying and selling. The minimum applies to trades below ₪5,812.50.
 - **Sell fee:** paid from the sale proceeds. Each sale: value V → pay `trade_fee(V)` → pay the tax → cash left.
 - **Buy fee:** paid from the cash being invested, so you buy fewer stocks: cash M buys stocks worth X where `X + trade_fee(X) = M` (`stocks_bought_with`).
 - **Tax:** both fees are deductible. The sell fee is subtracted from the sale value and the buy fee is part of the cost (so it's inflation-adjusted too).
@@ -113,12 +113,12 @@ Each person is a function `personN(t, yields, inflation)` that returns **the mon
 ### Person 5: "smart" partial withdrawal
 - Like Person 4, but at `t = 1` he sells **only the share needed to use the whole tax break**: the share `s` whose tax (after its sell fee) is exactly the discount. 0 if `full_tax = 0`, 1 if the break covers the full tax.
   - Without trade fees this is `s = discount / full_tax`.
-  - With trade fees, because of the minimum, the fee isn't proportional to `s`. `person5_share_sold` solves `TAX_RATE * (s*V - trade_fee(s*V) - s*C*I) = discount` in two cases: first assuming the fee is the 0.08%, and if that trade would be under $5,812.50, assuming the fee is the minimum.
+  - With trade fees, because of the minimum, the fee isn't proportional to `s`. `person5_share_sold` solves `TAX_RATE * (s*V - trade_fee(s*V) - s*C*I) = discount` in two cases: first assuming the fee is the 0.08%, and if that trade would be under ₪5,812.50, assuming the fee is the minimum.
 - The tax on the sold share equals the discount, so all the tax he pays later comes back as the refund (with the same delay and interest as Person 4).
 - He reinvests `s * value - sell_fee - discount`, as a new holding from `t = 1`.
 - The **unsold share** keeps its original cost (`(1 - share_sold) * INITIAL_INVESTMENT`) and its inflation clock from `t = -K`. It's taxed only at the end, like Person 2.
 - If the break covers the full tax, Person 5 = Person 4. If the break is 0, Person 5 = Person 2.
-- Worked example (K = 0, no trade fees): invest 1000, worth 1500 after a year, inflation 1.1 → real gain 400, full tax 100. `TAX_BREAK = 50` → sell 50% ($750; real gain $200; tax $50), reinvest $700, keep $750 invested. Cash-out value at `t = 1` = 1450.
+- Worked example (K = 0, no trade fees): invest 1000, worth 1500 after a year, inflation 1.1 → real gain 400, full tax 100. `TAX_BREAK = 50` → sell 50% (₪750; real gain ₪200; tax ₪50), reinvest ₪700, keep ₪750 invested. Cash-out value at `t = 1` = 1450.
 
 ---
 
@@ -155,7 +155,7 @@ The settings at the top of the file are in two groups:
 
 ## Output
 
-1. **Table** printed to the terminal: rows are years `1..YEARS` from today, columns are the selected persons, and values are cash-out amounts rounded to whole dollars. The **largest value in each row is bold** (ANSI escape codes). Ties are all bold.
+1. **Table** printed to the terminal: rows are years `1..YEARS` from today, columns are the selected persons, and values are cash-out amounts rounded to whole shekels. The **largest value in each row is bold** (ANSI escape codes). Ties are all bold.
 2. **Chart** (matplotlib): one point per month from `t = 0` to `t = YEARS`, one colored line per person, with a legend. The x-axis is years from today, and the y-axis is money after tax if cashed out.
 
 ---
@@ -204,7 +204,7 @@ Other checks:
 - K = 3, `VALUE_TODAY = 5832` (= 1000 × 1.8³), break 175 → year 1: P1 = P2 = 8,239, P3 = P4 = P5 = 8,414; year 5: 57,451 / 83,186 / 69,327 / 69,049 / 83,164.
 - Same with `TAX_BREAK = 10**9` → year 5: 57,451 / 83,186 / 86,492 / 82,906 / 82,906.
 
-With trade fees on (0.08%, min $4.65; same defaults, `MONTHLY_FEE = 0`; at these amounts the $4.65 minimum applies to every trade):
+With trade fees on (0.08%, min ₪4.65; same defaults, `MONTHLY_FEE = 0`; at these amounts the ₪4.65 minimum applies to every trade):
 
 | Year | P1 | P2 | P3 | P4 | P5 |
 |---|---|---|---|---|---|
@@ -231,7 +231,7 @@ A second, real-world mode: the investor enters **his own history** instead of co
 - **Trading account** (top of tab 1): the date the account was **opened** (set to the first row's date when the first row is added; the user can change it) and the number of **free months** (default `FREE_MONTHS = 24`, in the shared settings of `investment_comparison.py`).
 - **Transactions** (calendar dates, picked from a drop-down calendar):
   - **Deposit / Withdraw**: an amount of cash put into / taken out of the cash account.
-  - **Buy / Sell**: stock ID, number of shares, price per share, and whether he paid the trade fee (ticked → `trade_fee(shares × price)`, i.e. 0.08% with a $4.65 minimum; unticked → 0).
+  - **Buy / Sell**: stock ID, number of shares, price per share, and whether he paid the trade fee (ticked → `trade_fee(shares × price)`, i.e. 0.08% with a ₪4.65 minimum; unticked → 0).
 - **Tax breaks**: year Y, amount X, and the date the refund arrived or will arrive (optional: no date = not received). One per year.
 - **Today and future**: today's price of every stock held, a yearly growth factor per stock (one number or one per year; the default is `YIELD`), and how many years to simulate.
 
@@ -259,7 +259,7 @@ A second, real-world mode: the investor enters **his own history** instead of co
 
 ### Checks
 - One lot held, no fees → equals Person 2 (K = 3, `VALUE_TODAY = 5832` → year 5 = 83,186).
-- Free months and fee offset: opened 2024-01-10, N = 24, today 2026-03-31 → fees 45 (Jan–Mar 2026); a $4.65 buy fee in a month → that month's fee 10.35; a $20 fee → 0; an unticked fee → 15; a trade in a free month → no effect.
+- Free months and fee offset: opened 2024-01-10, N = 24, today 2026-03-31 → fees 45 (Jan–Mar 2026); a ₪4.65 buy fee in a month → that month's fee 10.35; a ₪20 fee → 0; an unticked fee → 15; a trade in a free month → no effect.
 - Cash account (N = 0): deposit 1000 on Jan 10, today Mar 31 → 1000 − 3 × 15 = 955. With 1000 cash and no stocks, the future value is 1000 − 180 per year. A negative balance grows by inflation between events (checked against a hand loop).
 - A FIFO sale over two lots, a buy that uses cash from an earlier sale, refunds (capped at the year's tax, with inflation and interest from Dec 31, none without a date) and the error messages are checked by hand calculations.
 
@@ -270,16 +270,16 @@ A second, real-world mode: the investor enters **his own history** instead of co
 A module for analysis, comparisons and suggestions on top of portfolio mode (more will be added later). The results are shown under "Suggestions" in the portfolio window after Run.
 
 ### Suggestion 1: how much to sell today to use this year's tax break
-- A tax break of X for **this year** (today's year; earlier years can't be used anymore) gives back `min(X, tax paid on sales this year)`. To use all of it, the sales this year must pay X in tax: a real gain of about `X / TAX_RATE` (e.g. $200 / 25% = $800).
+- A tax break of X for **this year** (today's year; earlier years can't be used anymore) gives back `min(X, tax paid on sales this year)`. To use all of it, the sales this year must pay X in tax: a real gain of about `X / TAX_RATE` (e.g. ₪200 / 25% = ₪800).
 - The model also counts:
   - **tax already paid this year:** the sale only needs to pay `X − tax_by_year[this year]` (nothing to do if that is ≤ 0);
   - **FIFO:** the oldest lots are sold first, each with its own cost and inflation, so a lot with little or no real gain needs more shares;
-  - **the sell fee** (paid, with the $4.65 minimum), which lowers the real gain.
+  - **the sell fee** (paid, with the ₪4.65 minimum), which lowers the real gain.
 - For **each stock held, separately**: the smallest number of shares that, sold today at today's price, pays at least that tax. The tax only grows with the shares sold, so it is found by halving the range [0, all shares] (`shares_to_sell_for_tax`). The answer is **rounded up to a whole share**; the exact number, the sale value, the sell fee, the tax, and the tax above the break (not refunded) are shown.
 - If selling all of a stock isn't enough, or it has no real gain, a line says so.
 - The tax on that sale comes back as the refund, so its real cost is the sell fee (and a buy fee if the shares are bought back), plus any tax above the break.
 - Functions: `tax_on_selling`, `shares_to_sell_for_tax`, `tax_break_suggestions` (returns the lines to show).
-- Checks (no fees, inflation 1.0, 20 shares that cost $100, price $200): break $200 → 8 shares; with $150 tax already paid → 2 shares; break $212.50 → 9 shares (exactly 8.50, $12.50 above the break); an older lot of 5 shares with no gain first → 13 shares. With fees and inflation: the suggested number pays enough and one share less does not.
+- Checks (no fees, inflation 1.0, 20 shares that cost ₪100, price ₪200): break ₪200 → 8 shares; with ₪150 tax already paid → 2 shares; break ₪212.50 → 9 shares (exactly 8.50, ₪12.50 above the break); an older lot of 5 shares with no gain first → 13 shares. With fees and inflation: the suggested number pays enough and one share less does not.
 
 ---
 

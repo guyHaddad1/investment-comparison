@@ -18,17 +18,17 @@ import investment_comparison as ic
 import portfolio as pf
 
 
-def dollars(value):
+def shekels(value):
     """
-    Format dollars with cents.
+    Format shekels with cents.
 
     Args:
-        value (float): dollars.
+        value (float): shekels.
 
     Returns:
-        str: e.g. "$1,234.50".
+        str: e.g. "₪1,234.50".
     """
-    return f"${value:,.2f}"
+    return f"₪{value:,.2f}"
 
 
 # ---------------------------- suggestion 1: use this year's tax break ----------------------------
@@ -106,12 +106,12 @@ def tax_break_suggestions(state, tax_breaks, prices_today, today, inflation):
     paid = state.tax_by_year.get(year, 0)
     needed = tax_break - paid
     if needed <= 0.005:
-        return [f"Your {year} tax break ({dollars(tax_break)}) is already fully used by this year's sales "
-                f"({dollars(paid)} tax paid)."]
+        return [f"Your {year} tax break ({shekels(tax_break)}) is already fully used by this year's sales "
+                f"({shekels(paid)} tax paid)."]
 
-    lines = [f"To use your {year} tax break of {dollars(tax_break)} (tax paid on sales this year: {dollars(paid)}), "
-             f"sell today shares that pay {dollars(needed)} more tax (a real gain of about "
-             f"{dollars(needed / ic.TAX_RATE)}). One of:"]
+    lines = [f"To use your {year} tax break of {shekels(tax_break)} (tax paid on sales this year: {shekels(paid)}), "
+             f"sell today shares that pay {shekels(needed)} more tax (a real gain of about "
+             f"{shekels(needed / ic.TAX_RATE)}). One of:"]
     stocks = pf.stocks_held(state)
     if not stocks:
         return lines + ["You hold no stocks to sell."]
@@ -124,14 +124,14 @@ def tax_break_suggestions(state, tax_breaks, prices_today, today, inflation):
             if all_tax <= 0.005:
                 lines.append(f"{stock}: no real gain to sell.")
             else:
-                lines.append(f"{stock}: selling all of it pays only {dollars(all_tax)} of the {dollars(needed)}.")
+                lines.append(f"{stock}: selling all of it pays only {shekels(all_tax)} of the {shekels(needed)}.")
             continue
         exact, whole = answer
         tax, fee, value = tax_on_selling(lots, whole, price, inflation)
-        text = (f"{stock}: sell {whole:g} shares (exactly {exact:.2f}) for {dollars(value)}. "
-                f"Sell fee {dollars(fee)}, tax {dollars(tax)}")
+        text = (f"{stock}: sell {whole:g} shares (exactly {exact:.2f}) for {shekels(value)}. "
+                f"Sell fee {shekels(fee)}, tax {shekels(tax)}")
         extra = tax - needed
         if extra > 0.005:
-            text += f" ({dollars(extra)} above the break, not refunded)"
+            text += f" ({shekels(extra)} above the break, not refunded)"
         lines.append(text + ".")
     return lines

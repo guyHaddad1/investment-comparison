@@ -43,7 +43,7 @@ DAYS_PER_YEAR = 365.25
 
 @dataclass
 class Buy:
-    """A purchase: `shares` shares of `stock` at `price` dollars each on `date` (fee_paid: the trade fee was paid)."""
+    """A purchase: `shares` shares of `stock` at `price` shekels each on `date` (fee_paid: the trade fee was paid)."""
     date: date
     stock: str
     shares: float
@@ -53,7 +53,7 @@ class Buy:
 
 @dataclass
 class Sell:
-    """A sale: `shares` shares of `stock` at `price` dollars each on `date` (fee_paid: the trade fee was paid)."""
+    """A sale: `shares` shares of `stock` at `price` shekels each on `date` (fee_paid: the trade fee was paid)."""
     date: date
     stock: str
     shares: float
@@ -63,21 +63,21 @@ class Sell:
 
 @dataclass
 class Deposit:
-    """Cash put into the account: `amount` dollars on `date`."""
+    """Cash put into the account: `amount` shekels on `date`."""
     date: date
     amount: float
 
 
 @dataclass
 class Withdraw:
-    """Cash taken out of the account: `amount` dollars on `date`."""
+    """Cash taken out of the account: `amount` shekels on `date`."""
     date: date
     amount: float
 
 
 @dataclass
 class TaxBreak:
-    """A tax break of `amount` dollars for calendar year `year`, refunded on `refund_date` (None = not received)."""
+    """A tax break of `amount` shekels for calendar year `year`, refunded on `refund_date` (None = not received)."""
     year: int
     amount: float
     refund_date: date = None
@@ -94,7 +94,7 @@ def describe(row):
         str: e.g. "Sell of 10 AAPL on 2024-03-01".
     """
     if isinstance(row, (Deposit, Withdraw)):
-        return f"{type(row).__name__} of ${row.amount:,.2f} on {row.date}"
+        return f"{type(row).__name__} of ₪{row.amount:,.2f} on {row.date}"
     if isinstance(row, TaxBreak):
         return f"Tax break for {row.year}"
     kind = "Buy" if isinstance(row, Buy) else "Sell"
@@ -156,13 +156,13 @@ def refund_paid(base, t_year_end, t_paid, inflation):
     simple interest (REFUND_INTEREST).
 
     Args:
-        base (float): the refund in dollars, as of the end of its tax year.
+        base (float): the refund in shekels, as of the end of its tax year.
         t_year_end (float): Dec 31 of the tax year, in years from today.
         t_paid (float): the payment time, in years from today.
         inflation (list[float]): yearly inflation factors from today.
 
     Returns:
-        float: dollars paid (just `base` if it is paid on or before the end of the year).
+        float: shekels paid (just `base` if it is paid on or before the end of the year).
     """
     waited = t_paid - t_year_end
     if waited <= 0:
@@ -222,7 +222,7 @@ def monthly_fee(month_end, free_until, trade_fees_in_month):
         trade_fees_in_month (float): buy and sell fees paid during that calendar month.
 
     Returns:
-        float: the fee in dollars.
+        float: the fee in shekels.
     """
     if month_end < free_until:
         return 0
@@ -251,7 +251,7 @@ def grow_cash(cash, t_from, t_to, inflation):
 
 @dataclass
 class Lot:
-    """One purchase still held: `shares` of `stock`, that cost `cost` dollars (buy fee included), bought at time `t`."""
+    """One purchase still held: `shares` of `stock`, that cost `cost` shekels (buy fee included), bought at time `t`."""
     stock: str
     shares: float
     cost: float
@@ -337,7 +337,7 @@ class State:
     free_until: date = None                             # no monthly fee before this day
     trade_fees_by_month: dict = field(default_factory=dict)  # (year, month) -> buy and sell fees paid
     tax_by_year: dict = field(default_factory=dict)     # tax paid on sales, per calendar year
-    refunds_received: list = field(default_factory=list)  # (year, date, dollars paid)
+    refunds_received: list = field(default_factory=list)  # (year, date, shekels paid)
     pending_refunds: list = field(default_factory=list)   # (year, base, t_year_end, t_paid, date): after today
     errors: list = field(default_factory=list)          # messages for the user
 
@@ -383,7 +383,7 @@ def add_trade_fee(state, day, fee):
     Args:
         state (State): the account (changed in place).
         day (date): the day of the trade.
-        fee (float): the fee paid in dollars.
+        fee (float): the fee paid in shekels.
 
     Returns:
         None
@@ -474,7 +474,7 @@ def run_history(rows, tax_breaks, today, inflation, opened_on=None, free_months=
         elif isinstance(item, Withdraw):
             if item.amount > state.cash + 1e-9:
                 sign = "-" if state.cash < 0 else ""
-                state.errors.append(f"{describe(item)}: there is only {sign}${abs(state.cash):,.2f} cash in the "
+                state.errors.append(f"{describe(item)}: there is only {sign}₪{abs(state.cash):,.2f} cash in the "
                                     f"account then.")
                 continue
             state.cash -= item.amount
@@ -515,7 +515,7 @@ def cash_out_stock(lots, price, t, inflation):
         inflation (list[float]): yearly inflation factors from today.
 
     Returns:
-        float: dollars left after the fee and the tax.
+        float: shekels left after the fee and the tax.
     """
     parts = [(lot.shares * price, lot.cost, inflation_between(lot.t, t, inflation)) for lot in lots]
     return ic.sell_together(parts)
@@ -562,7 +562,7 @@ def cash_at(t, state, fee_times, inflation):
         inflation (list[float]): yearly inflation factors from today.
 
     Returns:
-        float: the balance in dollars (may be negative).
+        float: the balance in shekels (may be negative).
     """
     # (time, 0 for a refund / 1 for a fee, amount): refunds first if they come on the same day
     events = [(t_fee, 1, -fee) for t_fee, fee in fee_times if t_fee <= t]
@@ -595,7 +595,7 @@ def money_at(t, state, prices_today, yields, fee_times, inflation):
         inflation (list[float]): yearly inflation factors from today.
 
     Returns:
-        float: dollars.
+        float: shekels.
     """
     holdings = {stock: [] for stock in yields}  # holdings per stock, each (value, cost, inflation_since_bought)
     for lot in state.lots:
@@ -620,7 +620,7 @@ def future_fee_times(state, today, years):
         years (int): how many years are simulated.
 
     Returns:
-        list[tuple[float, float]]: (time in years from today (> 0 and <= years), fee in dollars).
+        list[tuple[float, float]]: (time in years from today (> 0 and <= years), fee in shekels).
     """
     if state.opened_on is None:
         return []
@@ -675,7 +675,7 @@ def draw_portfolio_chart(ax, times, values, today):
     """
     ax.plot(times, values, label="Your portfolio", linewidth=2)
     ax.set_xlabel(f"Years from today ({today})")
-    ax.set_ylabel("Money after tax if sold ($)")
+    ax.set_ylabel("Money after tax if sold (₪)")
     ax.set_title("Your portfolio in the future")
     ax.legend()
     ax.grid(alpha=0.3)

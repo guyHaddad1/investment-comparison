@@ -33,16 +33,16 @@ ROW_TYPES = ["Buy", "Sell", "Deposit", "Withdraw"]
 
 def money(value):
     """
-    Format dollars for the screen.
+    Format shekels for the screen.
 
     Args:
-        value (float): dollars.
+        value (float): shekels.
 
     Returns:
-        str: e.g. "$12,345", or "-$30" for a negative amount.
+        str: e.g. "₪12,345", or "-₪30" for a negative amount.
     """
     sign = "-" if round(value) < 0 else ""
-    return f"{sign}${abs(value):,.0f}"
+    return f"{sign}₪{abs(value):,.0f}"
 
 
 def parse_date(text, latest=None):
@@ -233,7 +233,7 @@ class PortfolioApp:
 
         self.row_entries = {}
         fields = [("stock", "Stock ID (e.g. VOO)"), ("shares", "Number of shares"),
-                  ("price", "Price per share ($)"), ("amount", "Amount ($)")]
+                  ("price", "Price per share (₪)"), ("amount", "Amount (₪)")]
         for i, (name, text) in enumerate(fields):
             ttk.Label(form, text=text).grid(row=3 + 2 * i, column=0, sticky="w")
             self.row_entries[name] = ttk.Entry(form, width=15)
@@ -242,7 +242,7 @@ class PortfolioApp:
         self.fee_var = tk.BooleanVar(value=True)
         self.fee_check = ttk.Checkbutton(
             form, variable=self.fee_var,
-            text=f"I paid the trade fee ({ic.TRADE_FEE_RATE:.2%}, at least ${ic.MIN_TRADE_FEE})")
+            text=f"I paid the trade fee ({ic.TRADE_FEE_RATE:.2%}, at least ₪{ic.MIN_TRADE_FEE})")
         self.fee_check.grid(row=11, column=0, columnspan=2, sticky="w", pady=(4, 0))
 
         buttons = ttk.Frame(form)
@@ -395,7 +395,7 @@ class PortfolioApp:
         """
         tab = ttk.Frame(self.tabs, padding=10)
         self.tabs.add(tab, text="2. Tax breaks")
-        text = (f"A tax break of X$ for year Y gives back min(X, the tax you paid on sales during Y). It is adjusted "
+        text = (f"A tax break of ₪X for year Y gives back min(X, the tax you paid on sales during Y). It is adjusted "
                 f"for inflation plus {ic.REFUND_INTEREST - 1:.0%} simple interest from Dec 31 of Y until it arrives, "
                 f"and then it is added to the account cash. No refund date = not received.")
         ttk.Label(tab, text=text, wraplength=520, foreground="gray", justify="left").pack(anchor="w", pady=(0, 8))
@@ -408,7 +408,7 @@ class PortfolioApp:
         self.break_year = ttk.Entry(form, width=15)
         self.break_year.grid(row=0, column=1, sticky="w", padx=8)
         self.error_label(form, "break_year", 1, 1)
-        ttk.Label(form, text="Tax break ($)").grid(row=2, column=0, sticky="w")
+        ttk.Label(form, text="Tax break (₪)").grid(row=2, column=0, sticky="w")
         self.break_amount = ttk.Entry(form, width=15)
         self.break_amount.grid(row=2, column=1, sticky="w", padx=8)
         self.error_label(form, "break_amount", 3, 1)
@@ -529,9 +529,9 @@ class PortfolioApp:
                             "inflation.", wraplength=520, foreground="gray", justify="left").pack(anchor="w")
 
         shared = (f"Shared settings: inflation {ic.INFLATION}, tax {ic.TAX_RATE:.0%}, refund interest "
-                  f"{ic.REFUND_INTEREST}, broker fee ${ic.MONTHLY_FEE}/month (reduced by the trade fees paid that "
+                  f"{ic.REFUND_INTEREST}, broker fee ₪{ic.MONTHLY_FEE}/month (reduced by the trade fees paid that "
                   f"month, none during the free months), trade fee "
-                  f"{ic.TRADE_FEE_RATE:.2%} (at least ${ic.MIN_TRADE_FEE}).")
+                  f"{ic.TRADE_FEE_RATE:.2%} (at least ₪{ic.MIN_TRADE_FEE}).")
         ttk.Label(tab, text=shared, wraplength=520, foreground="gray", justify="left").pack(anchor="w", pady=(12, 0))
 
     def refresh_stocks(self, state):
@@ -554,7 +554,7 @@ class PortfolioApp:
         if not stocks:
             ttk.Label(self.stocks_frame, text="You hold no stocks today.").grid(row=0, column=0, sticky="w")
         else:
-            for column, text in enumerate(["Stock", "Shares", "Price today ($)", "Yearly growth factor"]):
+            for column, text in enumerate(["Stock", "Shares", "Price today (₪)", "Yearly growth factor"]):
                 ttk.Label(self.stocks_frame, text=text, style="Bold.TLabel").grid(row=0, column=column, sticky="w",
                                                                                   padx=(0, 10))
         for i, stock in enumerate(stocks):
@@ -859,7 +859,7 @@ class PortfolioApp:
             results (dict[int, float]): the value at each full year (0 = today).
             times (list[float]): one time per month from today, in years.
             values (list[float]): the value at each time.
-
+    Co
         Returns:
             None
         """

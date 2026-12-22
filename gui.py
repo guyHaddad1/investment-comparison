@@ -29,12 +29,12 @@ PERSON_DESCRIPTIONS = {
 
 # The text fields, in the order they are shown: (setting name, explanation)
 FIELDS = [
-    ("INITIAL_INVESTMENT", "dollars invested originally (fees included)"),
-    ("VALUE_TODAY", "what the investment is worth today ($)"),
+    ("INITIAL_INVESTMENT", "shekels invested originally (fees included)"),
+    ("VALUE_TODAY", "what the investment is worth today (₪)"),
     ("YEARS_BEFORE_TODAY", "how many years ago the money was invested"),
     ("YEARS", "how many years to simulate from today"),
     ("YIELD", "yearly growth factor, e.g. 1.07 for 7%\n(or one per year: 1.05, 1.1, ...)"),
-    ("TAX_BREAK", "tax discount in dollars at the first sale (t = 1)"),
+    ("TAX_BREAK", "tax discount in shekels at the first sale (t = 1)"),
 ]
 
 # The defaults, read once when the program starts (before any run changes them)
@@ -136,8 +136,8 @@ class InvestmentApp:
 
         shared = (f"Shared settings (same for every investor): inflation {model.INFLATION}, "
                   f"tax {model.TAX_RATE:.0%}, refund after {model.REFUND_DELAY_MONTHS} months "
-                  f"with interest {model.REFUND_INTEREST}, broker fee ${model.MONTHLY_FEE}/month, "
-                  f"trade fee {model.TRADE_FEE_RATE:.2%} (at least ${model.MIN_TRADE_FEE}).")
+                  f"with interest {model.REFUND_INTEREST}, broker fee ₪{model.MONTHLY_FEE}/month, "
+                  f"trade fee {model.TRADE_FEE_RATE:.2%} (at least ₪{model.MIN_TRADE_FEE}).")
         ttk.Label(form, text=shared, wraplength=420, foreground="gray").grid(
             row=row, column=0, columnspan=2, sticky="w", pady=(12, 0))
         row += 1
@@ -250,7 +250,7 @@ class InvestmentApp:
     def show_table(self, results):
         """
         Show the yearly results: one row per year, one column per person, in
-        whole dollars. The largest value in each row is bold.
+        whole shekels. The largest value in each row is bold.
 
         Args:
             results (dict[int, dict[int, float]]): results[p][year] is person p's
