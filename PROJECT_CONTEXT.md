@@ -9,7 +9,7 @@ The main questions:
 - How much is a one-time tax break worth, and does the way it's used (immediate discount, delayed refund, partial sale) change the outcome?
 - How do inflation-indexed taxation, refund delays, refund interest and an earlier purchase date change the ranking?
 
-The model is `investment_comparison.py`, a deliberately simple Python script. It prints a table and shows a matplotlib chart. `gui.py` is a simple window to enter the investor's details and see the results. `portfolio.py` and `portfolio_gui.py` are a second mode for a real investor's own history (see "Portfolio mode").
+The model is `investment_comparison.py`, a deliberately simple Python script. It prints a table and shows a matplotlib chart. `gui.py` is a simple window to enter the investor's details and see the results. `portfolio.py` and `portfolio_gui.py` are a second mode for a real investor's own history (see "Portfolio mode"), and `analysis.py` adds suggestions on top of it (see "Analysis and suggestions").
 
 ---
 
@@ -262,6 +262,24 @@ A second, real-world mode: the investor enters **his own history** instead of co
 - Free months and fee offset: opened 2024-01-10, N = 24, today 2026-03-31 → fees 45 (Jan–Mar 2026); a $4.65 buy fee in a month → that month's fee 10.35; a $20 fee → 0; an unticked fee → 15; a trade in a free month → no effect.
 - Cash account (N = 0): deposit 1000 on Jan 10, today Mar 31 → 1000 − 3 × 15 = 955. With 1000 cash and no stocks, the future value is 1000 − 180 per year. A negative balance grows by inflation between events (checked against a hand loop).
 - A FIFO sale over two lots, a buy that uses cash from an earlier sale, refunds (capped at the year's tax, with inflation and interest from Dec 31, none without a date) and the error messages are checked by hand calculations.
+
+---
+
+## Analysis and suggestions (`analysis.py`)
+
+A module for analysis, comparisons and suggestions on top of portfolio mode (more will be added later). The results are shown under "Suggestions" in the portfolio window after Run.
+
+### Suggestion 1: how much to sell today to use this year's tax break
+- A tax break of X for **this year** (today's year; earlier years can't be used anymore) gives back `min(X, tax paid on sales this year)`. To use all of it, the sales this year must pay X in tax: a real gain of about `X / TAX_RATE` (e.g. $200 / 25% = $800).
+- The model also counts:
+  - **tax already paid this year:** the sale only needs to pay `X − tax_by_year[this year]` (nothing to do if that is ≤ 0);
+  - **FIFO:** the oldest lots are sold first, each with its own cost and inflation, so a lot with little or no real gain needs more shares;
+  - **the sell fee** (paid, with the $4.65 minimum), which lowers the real gain.
+- For **each stock held, separately**: the smallest number of shares that, sold today at today's price, pays at least that tax. The tax only grows with the shares sold, so it is found by halving the range [0, all shares] (`shares_to_sell_for_tax`). The answer is **rounded up to a whole share**; the exact number, the sale value, the sell fee, the tax, and the tax above the break (not refunded) are shown.
+- If selling all of a stock isn't enough, or it has no real gain, a line says so.
+- The tax on that sale comes back as the refund, so its real cost is the sell fee (and a buy fee if the shares are bought back), plus any tax above the break.
+- Functions: `tax_on_selling`, `shares_to_sell_for_tax`, `tax_break_suggestions` (returns the lines to show).
+- Checks (no fees, inflation 1.0, 20 shares that cost $100, price $200): break $200 → 8 shares; with $150 tax already paid → 2 shares; break $212.50 → 9 shares (exactly 8.50, $12.50 above the break); an older lot of 5 shares with no gain first → 13 shares. With fees and inflation: the suggested number pays enough and one share less does not.
 
 ---
 

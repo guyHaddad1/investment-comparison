@@ -24,6 +24,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolb
 from matplotlib.figure import Figure
 from tkcalendar import DateEntry
 
+import analysis as an
 import investment_comparison as ic
 import portfolio as pf
 
@@ -726,6 +727,8 @@ class PortfolioApp:
         stock_rows, total_today = pf.summary_today(state, prices, inflation)
         results, times, values = pf.simulate_future(state, prices, yields, years, self.today)
         self.show_summary(state, stock_rows, total_today)
+        suggestions = an.tax_break_suggestions(state, self.tax_breaks, prices, self.today, inflation)
+        self.suggestions.config(text="\n".join(suggestions))
         self.show_future(results, times, values)
         self.set_status("Done. Change anything and press Run again.")
 
@@ -786,6 +789,10 @@ class PortfolioApp:
         """
         self.summary = ttk.Frame(frame)
         self.summary.pack(anchor="w")
+
+        ttk.Label(frame, text="Suggestions", style="Bold.TLabel").pack(anchor="w", pady=(10, 0))
+        self.suggestions = ttk.Label(frame, text="Press Run to see suggestions.", wraplength=700, justify="left")
+        self.suggestions.pack(anchor="w")
 
         tables = ttk.Frame(frame)
         tables.pack(fill="x", pady=(10, 0))
