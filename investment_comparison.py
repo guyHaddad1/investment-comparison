@@ -39,6 +39,7 @@ REFUND_INTEREST = 1.04              # tax authority simple interest: after K yea
 MONTHLY_FEE = 15                    # broker fee in dollars, paid from outside the account at the end of every month since t = 0
 TRADE_FEE_RATE = 0.0008             # fee on every buy or sale: 0.08% of the stocks' value ...
 MIN_TRADE_FEE = 4.65                # ... but at least this many dollars per trade
+FREE_MONTHS = 24                    # portfolio mode only: months with no monthly fee after opening the account
 # Note: the inflation of the past K years is needed for the tax (the real gain
 #       is measured from t = -K). It uses INFLATION, or the first value of the
 #       list if INFLATION is a list.

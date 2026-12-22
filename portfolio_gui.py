@@ -195,6 +195,22 @@ class PortfolioApp:
         tab = ttk.Frame(self.tabs, padding=10)
         self.tabs.add(tab, text="1. Transactions")
 
+        account = ttk.LabelFrame(tab, text="Trading account", padding=8)
+        account.pack(fill="x", pady=(0, 8))
+        ttk.Label(account, text="Opened on").grid(row=0, column=0, sticky="w")
+        self.open_date = DateEntry(account, date_pattern="yyyy-mm-dd", maxdate=self.today, width=12)
+        self.open_date.grid(row=0, column=1, sticky="w", padx=8)
+        self.open_date.bind("<<DateEntrySelected>>", lambda event: self.refresh())
+        self.open_date.bind("<FocusOut>", lambda event: self.refresh())
+        ttk.Label(account, text="Free months (no monthly fee)").grid(row=0, column=2, sticky="w", padx=(12, 0))
+        self.free_entry = ttk.Entry(account, width=8)
+        self.free_entry.insert(0, str(ic.FREE_MONTHS))
+        self.free_entry.grid(row=0, column=3, sticky="w", padx=8)
+        self.free_entry.bind("<FocusOut>", lambda event: self.refresh())
+        self.free_entry.bind("<Return>", lambda event: self.refresh())
+        self.error_label(account, "open_date", 1, 1)
+        self.error_label(account, "free_months", 1, 3)
+
         self.rows_tree = self.make_tree(tab, [("Date", 90), ("Type", 70), ("Stock", 70), ("Shares", 70),
                                               ("Price", 80), ("Fee paid", 60), ("Amount", 90)], height=10)
         self.rows_tree.bind("<<TreeviewSelect>>", lambda event: self.on_row_selected())
@@ -318,6 +334,8 @@ class PortfolioApp:
         """Add the transaction in the form (if valid). Returns None."""
         row = self.read_row_form()
         if row is not None:
+            if not self.rows:
+                self.open_date.set_date(row.date)  # the first row: start with the account opened that day
             self.rows.append(row)
             self.rows.sort(key=lambda r: r.date)  # stable: the same date keeps the order entered
             self.refresh()
@@ -510,7 +528,8 @@ class PortfolioApp:
                             "inflation.", wraplength=520, foreground="gray", justify="left").pack(anchor="w")
 
         shared = (f"Shared settings: inflation {ic.INFLATION}, tax {ic.TAX_RATE:.0%}, refund interest "
-                  f"{ic.REFUND_INTEREST}, broker fee ${ic.MONTHLY_FEE}/month, trade fee "
+                  f"{ic.REFUND_INTEREST}, broker fee ${ic.MONTHLY_FEE}/month (reduced by the trade fees paid that "
+                  f"month, none during the free months), trade fee "
                   f"{ic.TRADE_FEE_RATE:.2%} (at least ${ic.MIN_TRADE_FEE}).")
         ttk.Label(tab, text=shared, wraplength=520, foreground="gray", justify="left").pack(anchor="w", pady=(12, 0))
 
@@ -586,14 +605,42 @@ class PortfolioApp:
         """
         self.status.config(text=text, style="Error.TLabel" if error else "TLabel")
 
+    def read_account(self):
+        """
+        Check the trading account fields (opening date, free months) and show a red message under a wrong one.
+
+        Returns:
+            tuple[date, int] or None: (opened_on, free_months) if both are valid, otherwise None.
+        """
+        problems, values = {}, {}
+        try:
+            values["open_date"] = parse_date(self.open_date.get(), latest=self.today)
+        except ValueError as error:
+            problems["open_date"] = str(error)
+        try:
+            values["free_months"] = ic.parse_number(self.free_entry.get(), whole=True, minimum=0)
+        except ValueError as error:
+            problems["free_months"] = str(error)
+        self.show_errors(["open_date", "free_months"], problems)
+        if problems:
+            return None
+        return values["open_date"], values["free_months"]
+
     def history(self):
         """
-        Run the history with the current rows.
+        Run the history with the current rows and the trading account fields.
 
         Returns:
             pf.State: the account today (with its errors).
         """
-        return pf.run_history(self.rows, self.tax_breaks, self.today, ic.per_year_list(ic.INFLATION, 1))
+        inflation = ic.per_year_list(ic.INFLATION, 1)
+        account = self.read_account()
+        if account is None:
+            state = pf.run_history(self.rows, self.tax_breaks, self.today, inflation)
+            state.errors.insert(0, "Please fix the trading account fields at the top of tab 1.")
+            return state
+        opened_on, free_months = account
+        return pf.run_history(self.rows, self.tax_breaks, self.today, inflation, opened_on, free_months)
 
     def refresh(self):
         """
@@ -691,7 +738,8 @@ class PortfolioApp:
             return
         settings = {"prices": {stock: var.get() for stock, var in self.price_vars.items()},
                     "yields": {stock: var.get() for stock, var in self.yield_vars.items()},
-                    "years": self.years_entry.get()}
+                    "years": self.years_entry.get(),
+                    "opened_on": self.open_date.get(), "free_months": self.free_entry.get()}
         pf.save_portfolio(path, self.rows, self.tax_breaks, settings)
         self.set_status(f"Saved to {path}.")
 
@@ -718,6 +766,10 @@ class PortfolioApp:
         self.price_vars = {stock: tk.StringVar(value=text) for stock, text in settings.get("prices", {}).items()}
         self.yield_vars = {stock: tk.StringVar(value=text) for stock, text in settings.get("yields", {}).items()}
         self.set_entry(self.years_entry, settings.get("years", str(ic.YEARS)))
+        # An older file has no account fields: the account was opened on the first row's date
+        first_day = self.rows[0].date.isoformat() if self.rows else self.today.isoformat()
+        self.set_entry(self.open_date, settings.get("opened_on", first_day))
+        self.set_entry(self.free_entry, settings.get("free_months", str(ic.FREE_MONTHS)))
         self.refresh()
 
     # ------------------------------ the results ------------------------------
@@ -744,7 +796,7 @@ class PortfolioApp:
                                                  ("If sold today", 100)], height=6)
         self.years_tree = self.make_tree(right, [("Year", 50), ("Date", 90), ("If sold then", 100)], height=6)
 
-        self.figure = Figure(figsize=(7, 3.5))
+        self.figure = Figure(figsize=(7, 3.5), layout="tight")  # re-fits the labels whenever the window size changes
         self.ax = self.figure.add_subplot()
         self.ax.set_axis_off()
         self.ax.text(0.5, 0.5, "Press Run to see the results", ha="center", va="center", color="gray")
@@ -774,6 +826,7 @@ class PortfolioApp:
             ("Deposited", money(state.deposited)),
             ("Withdrawn", money(state.withdrawn)),
             ("Broker fees paid (from the cash account)", money(state.fees_paid)),
+            ("No monthly fee until", str(state.free_until)),
             ("Cash in the account", money(state.cash)),
             ("Stocks value today (before tax)", money(sum(row["value"] for row in stock_rows))),
             ("If you sell everything today (after fees and tax)", money(total_today)),
@@ -811,7 +864,6 @@ class PortfolioApp:
         self.ax.clear()
         self.ax.set_axis_on()
         pf.draw_portfolio_chart(self.ax, times, values, self.today)
-        self.figure.tight_layout()
         self.canvas.draw()
 
 

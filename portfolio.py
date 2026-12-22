@@ -2,17 +2,20 @@
 Portfolio mode: simulate a real investor's own history and future.
 
 The investor enters what he really did:
+    The day the trading account was opened, and how many free months (no monthly fee) he got.
     Deposit / Withdraw rows: date and amount of cash put into / taken out of the cash account.
     Buy / Sell rows: date, stock ID, number of shares, price per share, and whether he paid the trade fee.
     Tax breaks: year Y, amount X, and the date the refund arrived (no date = not received).
 
 Rules:
-    - Everything goes through the cash account. A deposit adds to it. A buy is paid from it (price + buy fee) and
-      can't cost more than the cash there. A sale (after the sell fee and the tax) and a refund are added to it.
+    - Everything goes through the cash account. A deposit adds to it. A buy is paid from it (price + buy fee), even
+      if that makes it negative. A sale (after the sell fee and the tax) and a refund are added to it.
       A withdraw takes cash out and can't take more than there is.
-    - The monthly broker fee (MONTHLY_FEE) is taken from the cash account on the last day of every month, from the
-      month of the first deposit on (in the past and in the future). The balance may go negative; a negative balance
-      grows with inflation, like a loan. Positive cash earns nothing.
+    - The monthly broker fee is taken from the cash account on the last day of every month, from the month the
+      account was opened on (in the past and in the future). There is no fee until FREE_MONTHS months after the
+      opening day. After that, month K's fee = max(MONTHLY_FEE - buy and sell fees paid in month K, 0).
+      The balance may go negative (because of buys or fees); a negative balance grows with inflation, like a loan.
+      Positive cash earns nothing.
     - Selling is FIFO: the oldest purchase of that stock is sold first. Each purchase (lot) is taxed with its own cost
       (buy fee included) and the inflation since its date (same tax rule as investment_comparison.py).
     - A tax break of X for year Y gives back min(X, the tax paid on sales during Y). It is adjusted for inflation and
@@ -192,6 +195,40 @@ def month_ends(first_day, last_day):
         year, month = (year + 1, 1) if month == 12 else (year, month + 1)
 
 
+def add_months(day, months):
+    """
+    The same day of the month, `months` months later (the last day of that month if the day doesn't exist there).
+
+    Args:
+        day (date): the start date.
+        months (int): how many months to add (>= 0).
+
+    Returns:
+        date: e.g. 2024-01-10 + 24 months = 2026-01-10, 2024-01-31 + 1 month = 2024-02-29.
+    """
+    month_index = day.month - 1 + months
+    year, month = day.year + month_index // 12, month_index % 12 + 1
+    return date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
+
+
+def monthly_fee(month_end, free_until, trade_fees_in_month):
+    """
+    The broker fee taken at the end of a month: nothing during the free months, otherwise MONTHLY_FEE reduced by the
+    trade fees paid that month: max(MONTHLY_FEE - trade fees, 0).
+
+    Args:
+        month_end (date): the last day of the month.
+        free_until (date): the day the free months end.
+        trade_fees_in_month (float): buy and sell fees paid during that calendar month.
+
+    Returns:
+        float: the fee in dollars.
+    """
+    if month_end < free_until:
+        return 0
+    return max(ic.MONTHLY_FEE - trade_fees_in_month, 0)
+
+
 def grow_cash(cash, t_from, t_to, inflation):
     """
     The cash account after some time: a negative balance (a debt) grows with inflation, positive cash stays the same.
@@ -296,30 +333,37 @@ class State:
     deposited: float = 0.0                              # money deposited by the investor
     withdrawn: float = 0.0                              # cash taken out
     fees_paid: float = 0.0                              # monthly broker fees taken from the cash account
-    opened: bool = False                                # True once there was a deposit (the fees start then)
+    opened_on: date = None                              # the account was opened (None: no monthly fees at all)
+    free_until: date = None                             # no monthly fee before this day
+    trade_fees_by_month: dict = field(default_factory=dict)  # (year, month) -> buy and sell fees paid
     tax_by_year: dict = field(default_factory=dict)     # tax paid on sales, per calendar year
     refunds_received: list = field(default_factory=list)  # (year, date, dollars paid)
     pending_refunds: list = field(default_factory=list)   # (year, base, t_year_end, t_paid, date): after today
     errors: list = field(default_factory=list)          # messages for the user
 
 
-def check_rows(rows, tax_breaks, today):
+def check_rows(rows, tax_breaks, today, opened_on):
     """
-    Checks that don't depend on the order of the history: dates not in the future, one tax break per year, and
-    refund dates after the end of their tax year.
+    Checks that don't depend on the order of the history: dates not in the future and not before the account was
+    opened, one tax break per year, and refund dates after the end of their tax year.
 
     Args:
         rows (list): Buy, Sell, Deposit and Withdraw rows.
         tax_breaks (list[TaxBreak]): the tax breaks.
         today (date): today's date.
+        opened_on (date or None): the day the account was opened (None: not checked).
 
     Returns:
         list[str]: error messages (empty if all is fine).
     """
     errors = []
+    if opened_on is not None and opened_on > today:
+        errors.append("The account opening date is in the future.")
     for row in rows:
         if row.date > today:
             errors.append(f"{describe(row)}: the date is in the future.")
+        if opened_on is not None and row.date < opened_on:
+            errors.append(f"{describe(row)}: it is before the account was opened ({opened_on}).")
     years = [tax_break.year for tax_break in tax_breaks]
     for year in sorted(set(years)):
         if years.count(year) > 1:
@@ -332,36 +376,55 @@ def check_rows(rows, tax_breaks, today):
     return errors
 
 
-def run_history(rows, tax_breaks, today, inflation):
+def add_trade_fee(state, day, fee):
     """
-    Go over the history in date order and build the account as it is today. A row that can't be done (buying for
-    more than the cash, selling more shares than held, withdrawing more cash than there is) is skipped and reported
-    in `errors`.
+    Remember a trade fee paid on `day` (it reduces that month's broker fee).
+
+    Args:
+        state (State): the account (changed in place).
+        day (date): the day of the trade.
+        fee (float): the fee paid in dollars.
+
+    Returns:
+        None
+    """
+    month = (day.year, day.month)
+    state.trade_fees_by_month[month] = state.trade_fees_by_month.get(month, 0) + fee
+
+
+def run_history(rows, tax_breaks, today, inflation, opened_on=None, free_months=0):
+    """
+    Go over the history in date order and build the account as it is today. A row that can't be done (selling more
+    shares than held, withdrawing more cash than there is) is skipped and reported in `errors`. A buy may make the
+    cash account negative.
 
     Order: by date; on the same date, refunds first (so a buy that day can use them), then the rows in the order the
-    user entered them, then the monthly fee (it is taken at the end of the day). Between events, a negative cash
-    balance grows with inflation.
+    user entered them, then the monthly fee (it is taken at the end of the day, so it knows all the trade fees of its
+    month). Between events, a negative cash balance grows with inflation.
 
     Args:
         rows (list): Buy, Sell, Deposit and Withdraw rows, in the order the user entered them.
         tax_breaks (list[TaxBreak]): the tax breaks.
         today (date): today's date.
         inflation (list[float]): yearly inflation factors from today.
+        opened_on (date or None): the day the trading account was opened; the monthly fees start that month
+            (None: no monthly fees).
+        free_months (int): how many months after opening there is no monthly fee.
 
     Returns:
         State: the account today.
     """
-    state = State(errors=check_rows(rows, tax_breaks, today))
+    state = State(errors=check_rows(rows, tax_breaks, today, opened_on))
 
     # Events: (date, 0 for a refund / 1 for a row / 2 for the monthly fee, entry order, the item)
     events = [(row.date, 1, i, row) for i, row in enumerate(rows) if row.date <= today]
     for i, tax_break in enumerate(tax_breaks):
         if tax_break.refund_date is not None:
             events.append((tax_break.refund_date, 0, i, tax_break))
-    deposit_days = [row.date for row in rows if isinstance(row, Deposit) and row.date <= today]
-    if deposit_days:
-        state.opened = True
-        events += [(day, 2, 0, "fee") for day in month_ends(min(deposit_days), today)]
+    if opened_on is not None:
+        state.opened_on = opened_on
+        state.free_until = add_months(opened_on, free_months)
+        events += [(day, 2, 0, "fee") for day in month_ends(opened_on, today)]
     events.sort(key=lambda event: event[:3])
 
     t_last = None  # the time of the previous event (the cash before the first event is 0)
@@ -382,20 +445,19 @@ def run_history(rows, tax_breaks, today, inflation):
                 state.cash += paid
                 state.refunds_received.append((item.year, day, paid))
         elif item == "fee":
-            state.cash -= ic.MONTHLY_FEE
-            state.fees_paid += ic.MONTHLY_FEE
+            fee = monthly_fee(day, state.free_until, state.trade_fees_by_month.get((day.year, day.month), 0))
+            state.cash -= fee
+            state.fees_paid += fee
         elif isinstance(item, Deposit):
             state.cash += item.amount
             state.deposited += item.amount
         elif isinstance(item, Buy):
             value = item.shares * item.price
-            cost = value + (ic.trade_fee(value) if item.fee_paid else 0)
-            if cost > state.cash + 1e-9:
-                state.errors.append(f"{describe(item)}: it costs ${cost:,.2f} but there is only "
-                                    f"${state.cash:,.2f} cash in the account then.")
-                continue
-            state.cash -= cost
+            fee = ic.trade_fee(value) if item.fee_paid else 0
+            cost = value + fee
+            state.cash -= cost  # may make the cash account negative
             state.lots.append(Lot(item.stock, item.shares, cost, t))
+            add_trade_fee(state, day, fee)
         elif isinstance(item, Sell):
             held = shares_held(state.lots, item.stock)
             if item.shares > held + 1e-9:
@@ -407,10 +469,13 @@ def run_history(rows, tax_breaks, today, inflation):
                      for lot in take_fifo(state.lots, item.stock, item.shares)]
             cash, tax = sell_lot_parts(parts, fee)
             state.cash += cash
+            add_trade_fee(state, day, fee)
             state.tax_by_year[day.year] = state.tax_by_year.get(day.year, 0) + tax
         elif isinstance(item, Withdraw):
             if item.amount > state.cash + 1e-9:
-                state.errors.append(f"{describe(item)}: there is only ${state.cash:,.2f} cash in the account then.")
+                sign = "-" if state.cash < 0 else ""
+                state.errors.append(f"{describe(item)}: there is only {sign}${abs(state.cash):,.2f} cash in the "
+                                    f"account then.")
                 continue
             state.cash -= item.amount
             state.withdrawn += item.amount
@@ -493,14 +558,14 @@ def cash_at(t, state, fee_times, inflation):
     Args:
         t (float): time in years from today (>= 0).
         state (State): the account today.
-        fee_times (list[float]): the future month ends (in years from today, > 0) when the fee is taken.
+        fee_times (list[tuple[float, float]]): (time, fee) of every future month end (time in years from today, > 0).
         inflation (list[float]): yearly inflation factors from today.
 
     Returns:
         float: the balance in dollars (may be negative).
     """
     # (time, 0 for a refund / 1 for a fee, amount): refunds first if they come on the same day
-    events = [(t_fee, 1, -ic.MONTHLY_FEE) for t_fee in fee_times if t_fee <= t]
+    events = [(t_fee, 1, -fee) for t_fee, fee in fee_times if t_fee <= t]
     not_arrived = 0.0
     for year, base, t_end, t_paid, day in state.pending_refunds:
         if t_paid <= t:
@@ -526,7 +591,7 @@ def money_at(t, state, prices_today, yields, fee_times, inflation):
         state (State): the account today.
         prices_today (dict[str, float]): today's price per share of every stock held.
         yields (dict[str, list[float]]): yearly growth factors from today, per stock held.
-        fee_times (list[float]): the future month ends (in years from today) when the fee is taken.
+        fee_times (list[tuple[float, float]]): (time, fee) of every future month end.
         inflation (list[float]): yearly inflation factors from today.
 
     Returns:
@@ -546,21 +611,23 @@ def money_at(t, state, prices_today, yields, fee_times, inflation):
 
 def future_fee_times(state, today, years):
     """
-    The month ends after today (up to `years` years) when the monthly fee will be taken.
+    The month ends after today (up to `years` years) and the monthly fee taken on each. There are no trades in the
+    future, so the fee is the full MONTHLY_FEE once the free months are over.
 
     Args:
-        state (State): the account today (no fees if there was never a deposit).
+        state (State): the account today (no fees if it has no opening date).
         today (date): today's date.
         years (int): how many years are simulated.
 
     Returns:
-        list[float]: times in years from today (> 0 and <= years).
+        list[tuple[float, float]]: (time in years from today (> 0 and <= years), fee in dollars).
     """
-    if not state.opened:
+    if state.opened_on is None:
         return []
     last_day = date(today.year + years + 1, 1, 1)
-    times = [years_from_today(day, today) for day in month_ends(today, last_day)]
-    return [t for t in times if 0 < t <= years]
+    fees = [(years_from_today(day, today), monthly_fee(day, state.free_until, 0))
+            for day in month_ends(today, last_day)]
+    return [(t, fee) for t, fee in fees if 0 < t <= years]
 
 
 def simulate_future(state, prices_today, yields, years, today):

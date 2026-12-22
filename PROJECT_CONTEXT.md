@@ -125,7 +125,7 @@ Each person is a function `personN(t, yields, inflation)` that returns **the mon
 ## Settings and user input
 
 The settings at the top of the file are in two groups:
-- **Shared settings**, the same for every investor using the tool: `INFLATION`, `TAX_RATE`, `REFUND_DELAY_MONTHS`, `REFUND_INTEREST`, `MONTHLY_FEE`, `TRADE_FEE_RATE`, `MIN_TRADE_FEE`. They're only changed in the code.
+- **Shared settings**, the same for every investor using the tool: `INFLATION`, `TAX_RATE`, `REFUND_DELAY_MONTHS`, `REFUND_INTEREST`, `MONTHLY_FEE`, `TRADE_FEE_RATE`, `MIN_TRADE_FEE`, and `FREE_MONTHS` (portfolio mode only: the default free months). They're only changed in the code.
 - **Investor settings**, different for each investor: `PERSONS`, `INITIAL_INVESTMENT`, `VALUE_TODAY`, `YEARS_BEFORE_TODAY`, `YEARS`, `YIELD`, `TAX_BREAK`. The values in the code are **defaults**.
 
 ### Two ways to run
@@ -228,6 +228,7 @@ Closed-form checks (K = 0, constant yield Y and inflation Z, no trade fees):
 A second, real-world mode: the investor enters **his own history** instead of comparing the 5 persons. The persons' code is unchanged; the portfolio window just doesn't use it. Run with `python portfolio_gui.py` (needs the `tkcalendar` package for the date pickers: `pip install tkcalendar`).
 
 ### What the user enters
+- **Trading account** (top of tab 1): the date the account was **opened** (set to the first row's date when the first row is added; the user can change it) and the number of **free months** (default `FREE_MONTHS = 24`, in the shared settings of `investment_comparison.py`).
 - **Transactions** (calendar dates, picked from a drop-down calendar):
   - **Deposit / Withdraw**: an amount of cash put into / taken out of the cash account.
   - **Buy / Sell**: stock ID, number of shares, price per share, and whether he paid the trade fee (ticked → `trade_fee(shares × price)`, i.e. 0.08% with a $4.65 minimum; unticked → 0).
@@ -235,27 +236,31 @@ A second, real-world mode: the investor enters **his own history** instead of co
 - **Today and future**: today's price of every stock held, a yearly growth factor per stock (one number or one per year; the default is `YIELD`), and how many years to simulate.
 
 ### Rules
-- **The cash account:** everything goes through it. A **deposit** adds to it. A **buy** is paid from it (price + buy fee) and **can't cost more than the cash there**. A **sale** (after the sell fee and the tax) and a **refund** are added to it. A **withdraw** can't take more than the cash there.
-- **Monthly broker fee:** `MONTHLY_FEE` is taken from the cash account on the **last day of every month**, from the month of the first deposit on, in the past and in the future. Only the fee can make the balance **negative**; a negative balance grows with inflation (like a loan), positive cash earns nothing.
+- **The cash account:** everything goes through it. A **deposit** adds to it. A **buy** is paid from it (price + buy fee), **even if that makes it negative**. A **sale** (after the sell fee and the tax) and a **refund** are added to it. A **withdraw** can't take more than the cash there.
+- **Monthly broker fee:** taken from the cash account on the **last day of every month**, from the month the account was opened, in the past and in the future. Buys and fees can make the balance **negative** (a withdraw can't); a negative balance grows with inflation (like a loan), positive cash earns nothing.
+  - **Free months:** no fee on a month end before `opened_on + N months` (same day of the month, e.g. Jan 31 + 1 month = Feb 29). Example: opened 2024-01-10, N = 24 → Dec 31, 2025 is free, Jan 31, 2026 is the first fee.
+  - **Trade fees count toward it:** month K's fee = `max(MONTHLY_FEE − (buy fees + sell fees paid in month K), 0)`. Only fees actually paid ("fee paid" ticked) count. The fee is the last event of its day, so all the month's trades are counted.
+  - In the future there are no trades, so every month after the free period pays the full fee (the hypothetical cash-out sale doesn't reduce it).
 - **FIFO:** a sale takes the oldest purchases (lots) of that stock first. A lot sold in part keeps the rest of its shares and the matching part of its cost. Each lot is taxed with the same tax rule as before: its own cost (buy fee included) and the inflation since its date. All lots of one sale are one trade: one fee, split by value.
 - **Tax break:** refund = `min(X, capital-gains tax paid on sales during calendar year Y)`. It's adjusted for inflation plus simple interest (`REFUND_INTEREST`) **from Dec 31 of Y** until it arrives, and then added to the account cash. The refund date must be after Dec 31 of Y. A refund date after today is "expected": it's counted in the future simulation when it arrives.
 - **Order:** by date. On the same date, refunds come first (a buy that day can use them), then the rows in the order the user entered them, then the monthly fee (end of the day).
 - **Inflation:** before today, `INFLATION` (or its first value if it's a list) for every year; after today, `INFLATION` per year. Partial years use fractional powers (days / 365.25).
 - **Future:** the investor holds every stock, and the cash stays in the cash account (no automatic buys): the monthly fees keep coming out of it and expected refunds are added when they arrive (before that, a refund is counted as if paid at that moment). The value at time t = every stock sold then (one trade per stock, fee + tax) + the cash account.
 - Not modelled: loss offsets (a lot without a real gain pays 0 tax, as before), dividends, currencies. A hypothetical cash-out doesn't create new refunds.
-- **Errors** found in the history (buying for more than the cash in the account, selling more shares than held at that date, withdrawing more cash than there is, dates in the future, two tax breaks for one year, a refund date before the end of its year) are listed in red in tab 1, and Run doesn't start until they are fixed.
+- **Errors** found in the history (a row before the account opening date, an invalid opening date or number of free months, selling more shares than held at that date, withdrawing more cash than there is, dates in the future, two tax breaks for one year, a refund date before the end of its year) are listed in red in tab 1, and Run doesn't start until they are fixed.
 
 ### Results
-- **Today:** deposited, withdrawn, broker fees paid, the cash account (may be negative), stocks value, the value after fees and tax if everything is sold today, the tax paid per year, the refunds received and expected.
+- **Today:** deposited, withdrawn, broker fees paid, the date the free months end, the cash account (may be negative), stocks value, the value after fees and tax if everything is sold today, the tax paid per year, the refunds received and expected.
 - A table per stock (shares, cost, value today, what is left if sold today), a table per future year (0 = today), and a monthly chart.
 
 ### Code
-- `portfolio.py`: the rows (`Buy`, `Sell`, `Deposit`, `Withdraw`, `TaxBreak`), `Lot`, `State`; `years_from_today`, `inflation_between`, `refund_paid`; `month_ends`, `grow_cash` (the cash account); `take_fifo`, `sell_lot_parts`; `check_rows`, `run_history` (the history → `State`); `summary_today`, `cash_at`, `money_at`, `future_fee_times`, `simulate_future`, `draw_portfolio_chart`; `save_portfolio`, `load_portfolio` (JSON). It reuses `trade_fee`, `tax_on_sale`, `sell_together`, `growth_between` and the parse functions from `investment_comparison.py`.
+- `portfolio.py`: the rows (`Buy`, `Sell`, `Deposit`, `Withdraw`, `TaxBreak`), `Lot`, `State`; `years_from_today`, `inflation_between`, `refund_paid`; `month_ends`, `add_months`, `monthly_fee`, `grow_cash`, `add_trade_fee` (the cash account and the fees); `take_fifo`, `sell_lot_parts`; `check_rows`, `run_history` (the history → `State`); `summary_today`, `cash_at`, `money_at`, `future_fee_times`, `simulate_future`, `draw_portfolio_chart`; `save_portfolio`, `load_portfolio` (JSON). It reuses `trade_fee`, `tax_on_sale`, `sell_together`, `growth_between` and the parse functions from `investment_comparison.py`.
 - `portfolio_gui.py`: `PortfolioApp` with three tabs (Transactions, Tax breaks, Today and future), Open / Save / Run, and the results on the right.
 
 ### Checks
 - One lot held, no fees → equals Person 2 (K = 3, `VALUE_TODAY = 5832` → year 5 = 83,186).
-- Cash account: deposit 1000 on Jan 10, today Mar 31 → 1000 − 3 × 15 = 955. With 1000 cash and no stocks, the future value is 1000 − 180 per year. A negative balance grows by inflation between events (checked against a hand loop).
+- Free months and fee offset: opened 2024-01-10, N = 24, today 2026-03-31 → fees 45 (Jan–Mar 2026); a $4.65 buy fee in a month → that month's fee 10.35; a $20 fee → 0; an unticked fee → 15; a trade in a free month → no effect.
+- Cash account (N = 0): deposit 1000 on Jan 10, today Mar 31 → 1000 − 3 × 15 = 955. With 1000 cash and no stocks, the future value is 1000 − 180 per year. A negative balance grows by inflation between events (checked against a hand loop).
 - A FIFO sale over two lots, a buy that uses cash from an earlier sale, refunds (capped at the year's tax, with inflation and interest from Dec 31, none without a date) and the error messages are checked by hand calculations.
 
 ---
