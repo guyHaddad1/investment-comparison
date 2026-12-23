@@ -235,6 +235,15 @@ A second, real-world mode: the investor enters **his own history** instead of co
 - **Tax breaks**: year Y, amount X, and the date the refund arrived or will arrive (optional: no date = not received). One per year.
 - **Today and future**: today's price of every stock held, a yearly growth factor per stock (one number or one per year; the default is `YIELD`), and how many years to simulate.
 
+### Model settings (the Settings... button)
+- The shared model settings usually stay as they are, so they are not in a tab: **Settings...** (next to Open / Save / Run) opens a dialog with inflation (one factor or one per year), tax rate (%), refund interest (% a year), monthly broker fee (₪), trade fee (%) and minimum trade fee (₪).
+- **OK** checks every field (red messages under the wrong ones) and applies them only if all are valid; **Cancel** keeps the old values; **Defaults** fills in the values from `investment_comparison.py`.
+- The values are put into the `investment_comparison` module (`ic.INFLATION`, ...), which every calculation already reads. The texts that mention them (the trade fee tick box, tab 2's explanation, tab 3's settings line) are updated, and a gray line under the buttons lists the settings that differ from the defaults. After a change the user presses Run again.
+- They are **saved with the portfolio file** (`settings["model"]`, as typed). Opening a file without them (an older file) uses the defaults; invalid ones in a file → the defaults and a red message.
+- An inflation list limits the years that can be simulated to its length (`ic.max_years()`).
+- The persons window (`gui.py`) doesn't have it. `FREE_MONTHS` is not in it (it is a field in tab 1).
+- Code: `MODEL_SETTINGS`, `DEFAULT_SETTINGS`, `setting_to_text`, `setting_from_text`, `apply_settings`, `changed_settings` (no GUI, tested directly) and `PortfolioApp.open_settings`, `show_setting_texts`, `settings_changed`.
+
 ### Rules
 - **The cash account:** everything goes through it. A **deposit** adds to it. A **buy** is paid from it (price + buy fee), **even if that makes it negative**. A **sale** (after the sell fee and the tax) and a **refund** are added to it. A **withdraw** can't take more than the cash there.
 - **Monthly broker fee:** taken from the cash account on the **last day of every month**, from the month the account was opened, in the past and in the future. Buys and fees can make the balance **negative** (a withdraw can't); a negative balance grows with inflation (like a loan), positive cash earns nothing.
@@ -262,7 +271,7 @@ A second, real-world mode: the investor enters **his own history** instead of co
 
 ### Code
 - `portfolio.py`: the rows (`Buy`, `Sell`, `Deposit`, `Withdraw`, `TaxBreak`), `Lot`, `State`; `years_from_today`, `inflation_between`, `refund_paid`; `month_ends`, `add_months`, `monthly_fee`, `grow_cash`, `add_trade_fee` (the cash account and the fees); `take_fifo`, `sell_lot_parts`; `check_rows`, `run_history` (the history → `State`); `summary_today`, `cash_at`, `money_at`, `future_fee_times`, `simulate_future`; `known_prices`, `price_at`, `past_lines`, `chart_lines`, `CHART_LINES`, `draw_portfolio_chart` (the chart); `save_portfolio`, `load_portfolio` (JSON). It reuses `trade_fee`, `tax_on_sale`, `sell_together`, `growth_between` and the parse functions from `investment_comparison.py`.
-- `portfolio_gui.py`: `PortfolioApp` with three tabs (Transactions, Tax breaks, Today and future), Open / Save / Run, and the results on the right.
+- `portfolio_gui.py`: `PortfolioApp` with three tabs (Transactions, Tax breaks, Today and future), Open / Save / Run / Settings..., and the results on the right.
 
 ### Checks
 - One lot held, no fees → equals Person 2 (K = 3, `VALUE_TODAY = 5832` → year 5 = 83,186).

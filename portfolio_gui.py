@@ -6,7 +6,8 @@ Left side, three tabs:
     1. Transactions: buys, sells and withdrawals (a list, and a form to add / update / delete a row).
     2. Tax breaks: one per year, with the date the refund arrived (if it did).
     3. Today and future: today's price and the future yield of each stock held, and how many years to simulate.
-       The Run button is under the tabs.
+       The Run button is under the tabs, with Open, Save and Settings... (the model settings that usually stay
+       as they are: inflation, tax, refund interest and broker fees; saved with the file).
 Right side: the results (today's summary, a table per stock, the yearly future values and a chart of the past
     and the future, with tick boxes for its lines: stocks, cash, total (the default) and an inflation deposit).
 
@@ -30,6 +31,96 @@ import investment_comparison as ic
 import portfolio as pf
 
 ROW_TYPES = ["Buy", "Sell", "Deposit", "Withdraw"]
+
+# The model settings the user can change in the Settings dialog: (name in investment_comparison.py, label, kind).
+# kind: "factor" = a yearly factor or a list of them (as typed), "percent" = typed as %, stored as a fraction,
+# "interest" = typed as % a year, stored as 1 + rate, "shekels" = a plain amount.
+MODEL_SETTINGS = [
+    ("INFLATION", "Inflation (yearly factor, e.g. 1.03 = 3%;\nor one per year: 1.03, 1.025, ...)", "factor"),
+    ("TAX_RATE", "Tax on the real gain (%)", "percent"),
+    ("REFUND_INTEREST", "Interest on a late tax refund (% a year, simple)", "interest"),
+    ("MONTHLY_FEE", "Monthly broker fee (₪)", "shekels"),
+    ("TRADE_FEE_RATE", "Trade fee (% of the trade)", "percent"),
+    ("MIN_TRADE_FEE", "Minimum trade fee (₪)", "shekels"),
+]
+DEFAULT_SETTINGS = {name: getattr(ic, name) for name, label, kind in MODEL_SETTINGS}  # the values in the code
+
+
+def setting_to_text(name, value):
+    """
+    Show a model setting the way the user types it in the Settings dialog.
+
+    Args:
+        name (str): the setting's name (as in MODEL_SETTINGS).
+        value (float or list[float]): its value in the model.
+
+    Returns:
+        str: e.g. "1.03", "1.03, 1.025", "25" (TAX_RATE 0.25), "4" (REFUND_INTEREST 1.04).
+    """
+    kind = {setting: kind for setting, label, kind in MODEL_SETTINGS}[name]
+    if kind == "factor":
+        return ", ".join(f"{v:g}" for v in value) if isinstance(value, list) else f"{value:g}"
+    if kind == "percent":
+        return f"{round(value * 100, 10):g}"
+    if kind == "interest":
+        return f"{round((value - 1) * 100, 10):g}"
+    return f"{value:g}"
+
+
+def setting_from_text(name, text):
+    """
+    Read a model setting typed in the Settings dialog.
+
+    Args:
+        name (str): the setting's name (as in MODEL_SETTINGS).
+        text (str): what the user typed.
+
+    Returns:
+        float or list[float]: the value for the model.
+
+    Raises:
+        ValueError: with a message for the user, if the text is not valid.
+    """
+    kind = {setting: kind for setting, label, kind in MODEL_SETTINGS}[name]
+    if kind == "factor":
+        return ic.parse_yield(text, None)
+    if kind == "percent":
+        return ic.parse_number(text, minimum=0, maximum=100) / 100
+    if kind == "interest":
+        return 1 + ic.parse_number(text, minimum=0) / 100
+    return ic.parse_number(text, minimum=0)
+
+
+def apply_settings(texts):
+    """
+    Check every typed setting and, only if all are valid, put them in the model (investment_comparison.py).
+
+    Args:
+        texts (dict[str, str]): setting name -> what the user typed.
+
+    Returns:
+        dict[str, str]: setting name -> error message (empty if everything was valid and applied).
+    """
+    values, problems = {}, {}
+    for name, label, kind in MODEL_SETTINGS:
+        try:
+            values[name] = setting_from_text(name, texts[name])
+        except ValueError as error:
+            problems[name] = str(error)
+    if not problems:
+        for name, value in values.items():
+            setattr(ic, name, value)
+    return problems
+
+
+def changed_settings():
+    """
+    The settings that differ from the values in the code.
+
+    Returns:
+        list[str]: their labels, shortened (e.g. ["Inflation", "Monthly broker fee"]).
+    """
+    return [label.split(" (")[0] for name, label, kind in MODEL_SETTINGS if getattr(ic, name) != DEFAULT_SETTINGS[name]]
 
 
 def money(value):
@@ -110,6 +201,7 @@ class PortfolioApp:
         root.rowconfigure(0, weight=1)
         self.build_results(results)
 
+        self.show_setting_texts()
         self.refresh()
 
     # ------------------------------ small helpers ------------------------------
@@ -243,7 +335,7 @@ class PortfolioApp:
         self.fee_var = tk.BooleanVar(value=True)
         self.fee_check = ttk.Checkbutton(
             form, variable=self.fee_var,
-            text=f"I paid the trade fee ({ic.TRADE_FEE_RATE:.2%}, at least ₪{ic.MIN_TRADE_FEE})")
+            text="")  # the text is set by show_setting_texts
         self.fee_check.grid(row=11, column=0, columnspan=2, sticky="w", pady=(4, 0))
 
         buttons = ttk.Frame(form)
@@ -396,10 +488,8 @@ class PortfolioApp:
         """
         tab = ttk.Frame(self.tabs, padding=10)
         self.tabs.add(tab, text="2. Tax breaks")
-        text = (f"A tax break of ₪X for year Y gives back min(X, the tax you paid on sales during Y). It is adjusted "
-                f"for inflation plus {ic.REFUND_INTEREST - 1:.0%} simple interest from Dec 31 of Y until it arrives, "
-                f"and then it is added to the account cash. No refund date = not received.")
-        ttk.Label(tab, text=text, wraplength=520, foreground="gray", justify="left").pack(anchor="w", pady=(0, 8))
+        self.breaks_info = ttk.Label(tab, wraplength=520, foreground="gray", justify="left")  # see show_setting_texts
+        self.breaks_info.pack(anchor="w", pady=(0, 8))
         self.breaks_tree = self.make_tree(tab, [("Year", 70), ("Tax break", 100), ("Refund date", 120)], height=6)
         self.breaks_tree.bind("<<TreeviewSelect>>", lambda event: self.on_break_selected())
 
@@ -529,11 +619,8 @@ class PortfolioApp:
                             "of every month and refunds are added when they arrive. A negative balance grows with "
                             "inflation.", wraplength=520, foreground="gray", justify="left").pack(anchor="w")
 
-        shared = (f"Shared settings: inflation {ic.INFLATION}, tax {ic.TAX_RATE:.0%}, refund interest "
-                  f"{ic.REFUND_INTEREST}, broker fee ₪{ic.MONTHLY_FEE}/month (reduced by the trade fees paid that "
-                  f"month, none during the free months), trade fee "
-                  f"{ic.TRADE_FEE_RATE:.2%} (at least ₪{ic.MIN_TRADE_FEE}).")
-        ttk.Label(tab, text=shared, wraplength=520, foreground="gray", justify="left").pack(anchor="w", pady=(12, 0))
+        self.shared_info = ttk.Label(tab, wraplength=520, foreground="gray", justify="left")  # see show_setting_texts
+        self.shared_info.pack(anchor="w", pady=(12, 0))
 
     def refresh_stocks(self, state):
         """
@@ -590,9 +677,93 @@ class PortfolioApp:
         ttk.Button(buttons, text="Open...", command=self.open_file).pack(side="left", padx=5)
         ttk.Button(buttons, text="Save...", command=self.save_file).pack(side="left", padx=5)
         ttk.Button(buttons, text="Run", command=self.on_run).pack(side="left", padx=5)
+        ttk.Button(buttons, text="Settings...", command=self.open_settings).pack(side="left", padx=(25, 5))
         self.status = ttk.Label(parent, text="Enter your transactions, then fill tab 3 and press Run.",
                                 wraplength=520)
         self.status.pack(pady=(8, 0))
+        self.settings_note = ttk.Label(parent, foreground="gray")  # which model settings differ from the defaults
+        self.settings_note.pack()
+
+    # ------------------------------ model settings ------------------------------
+
+    def show_setting_texts(self):
+        """
+        Write the current model settings in the texts that mention them, and say which ones were changed.
+
+        Returns:
+            None
+        """
+        self.fee_check.config(text=f"I paid the trade fee ({ic.TRADE_FEE_RATE:.2%}, at least ₪{ic.MIN_TRADE_FEE:g})")
+        self.breaks_info.config(
+            text=f"A tax break of ₪X for year Y gives back min(X, the tax you paid on sales during Y). It is adjusted "
+                 f"for inflation plus {ic.REFUND_INTEREST - 1:.1%} simple interest from Dec 31 of Y until it arrives, "
+                 f"and then it is added to the account cash. No refund date = not received.")
+        inflation = setting_to_text("INFLATION", ic.INFLATION)
+        self.shared_info.config(
+            text=f"Model settings (change them with Settings... under the tabs): inflation {inflation}, tax "
+                 f"{ic.TAX_RATE:.0%}, refund interest {ic.REFUND_INTEREST - 1:.1%} a year, broker fee "
+                 f"₪{ic.MONTHLY_FEE:g}/month (reduced by the trade fees paid that month, none during the free months), "
+                 f"trade fee {ic.TRADE_FEE_RATE:.2%} (at least ₪{ic.MIN_TRADE_FEE:g}).")
+        changed = changed_settings()
+        self.settings_note.config(text=f"Changed settings: {', '.join(changed)}." if changed else "")
+
+    def open_settings(self):
+        """
+        Open the Settings dialog: the model settings that usually stay as they are (inflation, tax, fees).
+        OK checks every field and applies them; Cancel keeps the old ones; "Defaults" fills in the values from the code.
+
+        Returns:
+            tk.Toplevel: the dialog (tests use it).
+        """
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Model settings")
+        dialog.transient(self.root)
+        frame = ttk.Frame(dialog, padding=15)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text="These settings are the same for every portfolio and usually don't need to change.\n"
+                              "They are saved with your file (Save).", foreground="gray",
+                  justify="left").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
+        entries, errors = {}, {}
+        for i, (name, label, kind) in enumerate(MODEL_SETTINGS):
+            ttk.Label(frame, text=label, justify="left").grid(row=1 + 2 * i, column=0, sticky="w")
+            entries[name] = ttk.Entry(frame, width=24)
+            entries[name].insert(0, setting_to_text(name, getattr(ic, name)))
+            entries[name].grid(row=1 + 2 * i, column=1, sticky="w", padx=(10, 0))
+            errors[name] = ttk.Label(frame, style="Error.TLabel")
+            errors[name].grid(row=2 + 2 * i, column=1, sticky="w", padx=(10, 0))
+
+        def fill_defaults():
+            for setting, entry in entries.items():
+                self.set_entry(entry, setting_to_text(setting, DEFAULT_SETTINGS[setting]))
+
+        def ok():
+            problems = apply_settings({setting: entry.get() for setting, entry in entries.items()})
+            for setting, label in errors.items():
+                label.config(text=problems.get(setting, ""))
+            if not problems:
+                dialog.destroy()
+                self.settings_changed()
+
+        buttons = ttk.Frame(frame)
+        buttons.grid(row=2 + 2 * len(MODEL_SETTINGS), column=0, columnspan=2, pady=(10, 0))
+        ttk.Button(buttons, text="OK", command=ok).pack(side="left", padx=5)
+        ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="left", padx=5)
+        ttk.Button(buttons, text="Defaults", command=fill_defaults).pack(side="left", padx=5)
+        dialog.entries, dialog.errors, dialog.ok, dialog.fill_defaults = entries, errors, ok, fill_defaults
+        dialog.grab_set()  # the main window waits until the dialog is closed
+        return dialog
+
+    def settings_changed(self):
+        """
+        After the model settings change: update the texts and the checks, and ask for a new Run.
+
+        Returns:
+            None
+        """
+        self.show_setting_texts()
+        self.refresh()
+        if str(self.status.cget("style")) != "Error.TLabel":  # keep a message about problems in the history
+            self.set_status("Settings changed. Press Run to see the results with them.")
 
     def set_status(self, text, error=False):
         """
@@ -750,7 +921,8 @@ class PortfolioApp:
         settings = {"prices": {stock: var.get() for stock, var in self.price_vars.items()},
                     "yields": {stock: var.get() for stock, var in self.yield_vars.items()},
                     "years": self.years_entry.get(),
-                    "opened_on": self.open_date.get(), "free_months": self.free_entry.get()}
+                    "opened_on": self.open_date.get(), "free_months": self.free_entry.get(),
+                    "model": {name: setting_to_text(name, getattr(ic, name)) for name, label, kind in MODEL_SETTINGS}}
         pf.save_portfolio(path, self.rows, self.tax_breaks, settings)
         self.set_status(f"Saved to {path}.")
 
@@ -781,7 +953,18 @@ class PortfolioApp:
         first_day = self.rows[0].date.isoformat() if self.rows else self.today.isoformat()
         self.set_entry(self.open_date, settings.get("opened_on", first_day))
         self.set_entry(self.free_entry, settings.get("free_months", str(ic.FREE_MONTHS)))
+        # The model settings saved with the file (an older file has none: the defaults)
+        texts = {name: setting_to_text(name, value) for name, value in DEFAULT_SETTINGS.items()}
+        texts.update(settings.get("model", {}))
+        problems = apply_settings(texts)
+        if problems:
+            apply_settings({name: setting_to_text(name, value) for name, value in DEFAULT_SETTINGS.items()})
+        self.show_setting_texts()
         self.refresh()
+        if problems:
+            labels = [label.split(" (")[0] for name, label, kind in MODEL_SETTINGS if name in problems]
+            self.set_status(f"The file's model settings are not valid ({', '.join(labels)}); the defaults are used.",
+                            error=True)
 
     # ------------------------------ the results ------------------------------
 
