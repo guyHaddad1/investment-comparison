@@ -1,0 +1,3 @@
+# Packages needed to run the program (Python 3.10+; tkinter comes with Python):  pip install -r requirements.txt
+matplotlib>=3.10
+tkcalendar>=1.6

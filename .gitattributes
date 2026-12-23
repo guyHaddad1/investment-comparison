@@ -1,0 +1,8 @@
+# Text files are stored and checked out with LF line endings (no "LF will be replaced by CRLF" warnings)
+* text=auto eol=lf
+
+# Binary files: never touched
+*.png binary
+*.jpg binary
+*.pdf binary
+*.xlsx binary

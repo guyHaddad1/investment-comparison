@@ -1,0 +1,67 @@
+# Investment comparison
+
+A personal tool to see how an investment really does after Israeli tax on the real gain, broker fees and inflation.
+
+It has two parts:
+
+- **Portfolio mode** (`portfolio_gui.py`): enter your own history (deposits, buys, sells, withdrawals and tax
+  breaks) and see what you have today, the tax if you sold everything, suggestions (how much to sell to use this
+  year's tax break), your yearly return, and a chart of the past and the future compared with an inflation deposit.
+- **The 5 persons** (`investment_comparison.py`, `gui.py`): one investment held by 5 people who sell, hold or use a
+  tax break in different ways, compared year by year.
+
+Amounts are in shekels; share prices are in agorot (like the Tel Aviv Stock Exchange).
+
+## Install
+
+Python 3.10 or newer (with tkinter, which comes with the Windows installer).
+
+```
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+## Run
+
+| What | Command |
+|---|---|
+| Portfolio mode (main program) | `.venv\Scripts\python.exe portfolio_gui.py` |
+| The 5 persons, window | `.venv\Scripts\python.exe gui.py` |
+| The 5 persons, terminal table + chart (defaults in the code) | `.venv\Scripts\python.exe investment_comparison.py` |
+
+In portfolio mode, **Save** / **Open** keep your portfolio in a JSON file, and **Settings...** changes the model
+settings (inflation for the future, tax rate, refund interest, broker fees); they are saved with the file.
+
+## Monthly update: inflation
+
+Past inflation comes from Israel's monthly consumer price index in `israel_cpi.csv`. The Central Bureau of
+Statistics publishes each month's change on the 15th of the next month; add it as a new line at the end, e.g.
+
+```
+2026-12,0.1
+```
+
+Months that are not in the file use the inflation from Settings.
+
+## Tests
+
+```
+.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.venv\Scripts\python.exe -m pytest
+```
+
+In PyCharm: set **Settings → Tools → Python Integrated Tools → Default test runner** to pytest, then right-click the
+`tests` folder → **Run 'pytest in tests'**.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `portfolio.py` | Portfolio mode model: the history, the cash account, fees, FIFO sales, refunds, the future, the chart, saving |
+| `portfolio_gui.py` | The portfolio window (and the Settings dialog) |
+| `analysis.py` | Suggestions, the yearly return and the inflation-deposit comparison |
+| `investment_comparison.py` | The 5 persons model, and the shared rules and default settings (tax, fees, inflation) |
+| `gui.py` | The 5 persons window |
+| `israel_cpi.csv` | Israel's monthly CPI change (past inflation) |
+| `tests/` | The tests (pytest) |
+| `PROJECT_CONTEXT.md` | The full description of every rule, decision and check |

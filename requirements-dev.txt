@@ -1,2 +1,3 @@
-# Packages needed only to run the tests:  pip install -r requirements-dev.txt
+# Packages needed to run the program and its tests:  pip install -r requirements-dev.txt
+-r requirements.txt
 pytest>=9.2
