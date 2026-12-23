@@ -16,3 +16,6 @@ venv/
 !israel_cpi.csv
 # (public CPI data used by the model)
 כמה למשוך/
+
+# Test runs
+.pytest_cache/

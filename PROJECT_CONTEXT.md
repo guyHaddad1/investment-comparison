@@ -232,7 +232,7 @@ A second, real-world mode: the investor enters **his own history** instead of co
 - **Transactions** (calendar dates, picked from a drop-down calendar):
   - **Deposit / Withdraw**: an amount of cash put into / taken out of the cash account.
   - **Buy / Sell**: stock ID, number of shares, price per share **in agorot** (1/100 shekel, like the Tel Aviv Stock Exchange), and whether he paid the trade fee (ticked → `trade_fee(shares × price / 100)`, i.e. 0.08% with a ₪4.65 minimum; unticked → 0).
-  - **Share prices are the only amounts in agorot** (Buy/Sell prices, today's price in tab 3, and in the saved file); every other amount (deposits, costs, values, fees, tax, cash) is in shekels. `pf.shares_value(shares, price)` = `shares × price / AGOROT_PER_SHEKEL` (100) is the only place a price becomes shekels. Older files are not converted: their prices are read as agorot. (The scratchpad tests set `AGOROT_PER_SHEKEL = 1` to keep their shekel numbers; `test_agorot.py` checks the real rule.)
+  - **Share prices are the only amounts in agorot** (Buy/Sell prices, today's price in tab 3, and in the saved file); every other amount (deposits, costs, values, fees, tax, cash) is in shekels. `pf.shares_value(shares, price)` = `shares × price / AGOROT_PER_SHEKEL` (100) is the only place a price becomes shekels. Older files are not converted: their prices are read as agorot. (Most tests use the `simple_rules` fixture, which sets `AGOROT_PER_SHEKEL = 1` to keep their shekel numbers; `tests/test_prices_and_settings.py` checks the real rule.)
 - **Tax breaks**: year Y, amount X, and the date the refund arrived or will arrive (optional: no date = not received). One per year.
 - **Today and future**: today's price of every stock held, a yearly growth factor per stock (one number or one per year; the default is `YIELD`), and how many years to simulate.
 
@@ -325,9 +325,16 @@ A module for analysis, comparisons and suggestions on top of portfolio mode (mor
 
 ---
 
+## Tests (`tests/`, pytest)
+
+- Run all of them from the project folder: `.venv\Scripts\python.exe -m pytest` (or `pytest -q`). They take under a second. Install pytest once with `pip install -r requirements-dev.txt`.
+- Files: `test_persons.py` (the 5 persons: the reference tables below, trade fees, Person 5's share), `test_portfolio.py` (cash account, monthly fee, free months, FIFO, refunds, errors, future, save/load), `test_analysis.py` (tax-break suggestion, yearly return, inflation deposit), `test_chart.py` (estimated past prices, the chart lines), `test_inflation_cpi.py` (the monthly CPI), `test_prices_and_settings.py` (agorot prices, the Settings functions).
+- `conftest.py`: the `restore_settings` fixture (automatic) puts back every model setting (UPPER_CASE names in `investment_comparison` and `portfolio`) after each test, so tests don't affect each other. The `simple_rules` fixture gives the rules most tests were written for: prices in shekels and one flat inflation for the past.
+- Only the model is tested; the windows (`gui.py`, `portfolio_gui.py`) are checked by hand.
+
 ## Working preferences
 
 - **Keep the code simple and readable.** Plain loops and clear names, no "fancy" calculations or heavy abstractions. The user reads and checks the logic themselves.
 - **Before changing the model, check that the new rule makes sense and point out mistakes** in the user's reasoning or arithmetic before coding.
 - **Ask when a rule is ambiguous** (e.g. what a setting means, or how a rule extends to multiple years or lists) instead of guessing silently. When you do make an assumption, state it.
-- **Test every change** against the reference results above. Any change that shouldn't affect the defaults must reproduce them exactly.
+- **Test every change** against the reference results above (`pytest`; add a test for every new rule). Any change that shouldn't affect the defaults must reproduce them exactly.

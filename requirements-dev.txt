@@ -1,0 +1,2 @@
+# Packages needed only to run the tests:  pip install -r requirements-dev.txt
+pytest>=9.2
