@@ -231,7 +231,8 @@ A second, real-world mode: the investor enters **his own history** instead of co
 - **Trading account** (top of tab 1): the date the account was **opened** (set to the first row's date when the first row is added; the user can change it) and the number of **free months** (default `FREE_MONTHS = 24`, in the shared settings of `investment_comparison.py`).
 - **Transactions** (calendar dates, picked from a drop-down calendar):
   - **Deposit / Withdraw**: an amount of cash put into / taken out of the cash account.
-  - **Buy / Sell**: stock ID, number of shares, price per share, and whether he paid the trade fee (ticked → `trade_fee(shares × price)`, i.e. 0.08% with a ₪4.65 minimum; unticked → 0).
+  - **Buy / Sell**: stock ID, number of shares, price per share **in agorot** (1/100 shekel, like the Tel Aviv Stock Exchange), and whether he paid the trade fee (ticked → `trade_fee(shares × price / 100)`, i.e. 0.08% with a ₪4.65 minimum; unticked → 0).
+  - **Share prices are the only amounts in agorot** (Buy/Sell prices, today's price in tab 3, and in the saved file); every other amount (deposits, costs, values, fees, tax, cash) is in shekels. `pf.shares_value(shares, price)` = `shares × price / AGOROT_PER_SHEKEL` (100) is the only place a price becomes shekels. Older files are not converted: their prices are read as agorot. (The scratchpad tests set `AGOROT_PER_SHEKEL = 1` to keep their shekel numbers; `test_agorot.py` checks the real rule.)
 - **Tax breaks**: year Y, amount X, and the date the refund arrived or will arrive (optional: no date = not received). One per year.
 - **Today and future**: today's price of every stock held, a yearly growth factor per stock (one number or one per year; the default is `YIELD`), and how many years to simulate.
 

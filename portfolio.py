@@ -4,7 +4,8 @@ Portfolio mode: simulate a real investor's own history and future.
 The investor enters what he really did:
     The day the trading account was opened, and how many free months (no monthly fee) he got.
     Deposit / Withdraw rows: date and amount of cash put into / taken out of the cash account.
-    Buy / Sell rows: date, stock ID, number of shares, price per share, and whether he paid the trade fee.
+    Buy / Sell rows: date, stock ID, number of shares, price per share (in agorot, 1/100 shekel;
+        every other amount is in shekels), and whether he paid the trade fee.
     Tax breaks: year Y, amount X, and the date the refund arrived (no date = not received).
 
 Rules:
@@ -42,6 +43,21 @@ from datetime import date, timedelta
 import investment_comparison as ic
 
 DAYS_PER_YEAR = 365.25
+AGOROT_PER_SHEKEL = 100  # share prices are in agorot (like the Tel Aviv Stock Exchange); every other amount is in shekels
+
+
+def shares_value(shares, price):
+    """
+    The value of some shares in shekels.
+
+    Args:
+        shares (float): the number of shares.
+        price (float): the price per share in agorot.
+
+    Returns:
+        float: shekels.
+    """
+    return shares * price / AGOROT_PER_SHEKEL
 CPI_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "israel_cpi.csv")
 
 
@@ -112,7 +128,7 @@ def make_inflation(years, today):
 
 @dataclass
 class Buy:
-    """A purchase: `shares` shares of `stock` at `price` shekels each on `date` (fee_paid: the trade fee was paid)."""
+    """A purchase: `shares` shares of `stock` at `price` agorot each on `date` (fee_paid: the trade fee was paid)."""
     date: date
     stock: str
     shares: float
@@ -122,7 +138,7 @@ class Buy:
 
 @dataclass
 class Sell:
-    """A sale: `shares` shares of `stock` at `price` shekels each on `date` (fee_paid: the trade fee was paid)."""
+    """A sale: `shares` shares of `stock` at `price` agorot each on `date` (fee_paid: the trade fee was paid)."""
     date: date
     stock: str
     shares: float
@@ -560,7 +576,7 @@ def run_history(rows, tax_breaks, today, inflation, opened_on=None, free_months=
             state.cash += item.amount
             state.deposited += item.amount
         elif isinstance(item, Buy):
-            value = item.shares * item.price
+            value = shares_value(item.shares, item.price)
             fee = ic.trade_fee(value) if item.fee_paid else 0
             cost = value + fee
             state.cash -= cost  # may make the cash account negative
@@ -571,9 +587,9 @@ def run_history(rows, tax_breaks, today, inflation, opened_on=None, free_months=
             if item.shares > held + 1e-9:
                 state.errors.append(f"{describe(item)}: you hold only {held:g} shares of {item.stock} then.")
                 continue
-            value = item.shares * item.price
+            value = shares_value(item.shares, item.price)
             fee = ic.trade_fee(value) if item.fee_paid else 0
-            parts = [(lot.shares * item.price, lot.cost, inflation_between(lot.t, t, inflation))
+            parts = [(shares_value(lot.shares, item.price), lot.cost, inflation_between(lot.t, t, inflation))
                      for lot in take_fifo(state.lots, item.stock, item.shares)]
             cash, tax = sell_lot_parts(parts, fee)
             state.cash += cash
@@ -620,14 +636,14 @@ def cash_out_stock(lots, price, t, inflation):
 
     Args:
         lots (list[Lot]): the lots of this stock.
-        price (float): the price per share at time t.
+        price (float): the price per share at time t (agorot).
         t (float): the time of the sale, in years from today.
         inflation (list[float]): yearly inflation factors from today.
 
     Returns:
         float: shekels left after the fee and the tax.
     """
-    parts = [(lot.shares * price, lot.cost, inflation_between(lot.t, t, inflation)) for lot in lots]
+    parts = [(shares_value(lot.shares, price), lot.cost, inflation_between(lot.t, t, inflation)) for lot in lots]
     return ic.sell_together(parts)
 
 
@@ -637,7 +653,7 @@ def summary_today(state, prices_today, inflation):
 
     Args:
         state (State): the account today.
-        prices_today (dict[str, float]): today's price per share of every stock held.
+        prices_today (dict[str, float]): today's price per share of every stock held (agorot).
         inflation (list[float]): yearly inflation factors from today.
 
     Returns:
@@ -653,7 +669,7 @@ def summary_today(state, prices_today, inflation):
             "stock": stock,
             "shares": sum(lot.shares for lot in lots),
             "cost": sum(lot.cost for lot in lots),
-            "value": sum(lot.shares for lot in lots) * price,
+            "value": shares_value(sum(lot.shares for lot in lots), price),
             "after_tax": cash_out_stock(lots, price, 0, inflation),
         })
     return rows, state.cash + sum(row["after_tax"] for row in rows)
@@ -699,7 +715,7 @@ def money_at(t, state, prices_today, yields, fee_times, inflation):
     Args:
         t (float): time in years from today (>= 0).
         state (State): the account today.
-        prices_today (dict[str, float]): today's price per share of every stock held.
+        prices_today (dict[str, float]): today's price per share of every stock held (agorot).
         yields (dict[str, list[float]]): yearly growth factors from today, per stock held.
         fee_times (list[tuple[float, float]]): (time, fee) of every future month end.
         inflation (list[float]): yearly inflation factors from today.
@@ -709,7 +725,7 @@ def money_at(t, state, prices_today, yields, fee_times, inflation):
     """
     holdings = {stock: [] for stock in yields}  # holdings per stock, each (value, cost, inflation_since_bought)
     for lot in state.lots:
-        value = lot.shares * prices_today[lot.stock] * ic.growth_between(yields[lot.stock], 0, t)
+        value = shares_value(lot.shares, prices_today[lot.stock]) * ic.growth_between(yields[lot.stock], 0, t)
         holdings[lot.stock].append((value, lot.cost, inflation_between(lot.t, t, inflation)))
 
     money = cash_at(t, state, fee_times, inflation)
@@ -746,7 +762,7 @@ def simulate_future(state, prices_today, yields, years, today):
 
     Args:
         state (State): the account today.
-        prices_today (dict[str, float]): today's price per share of every stock held.
+        prices_today (dict[str, float]): today's price per share of every stock held (agorot).
         yields (dict[str, float or list[float]]): yearly growth factor (or one per year) per stock held.
         years (int): how many years to simulate.
         today (date): today's date (the fees are taken at the end of every calendar month).
@@ -778,7 +794,7 @@ def known_prices(rows, prices_today, today):
 
     Args:
         rows (list): Buy, Sell, Deposit and Withdraw rows.
-        prices_today (dict[str, float]): today's price per share of every stock held.
+        prices_today (dict[str, float]): today's price per share of every stock held (agorot).
         today (date): today's date.
 
     Returns:
@@ -824,7 +840,7 @@ def past_lines(state, rows, prices_today, today, inflation):
     Args:
         state (State): the account today (with its snapshots).
         rows (list): Buy, Sell, Deposit and Withdraw rows.
-        prices_today (dict[str, float]): today's price per share of every stock held.
+        prices_today (dict[str, float]): today's price per share of every stock held (agorot).
         today (date): today's date.
         inflation (list[float]): yearly inflation factors from today.
 
@@ -861,7 +877,7 @@ def chart_lines(state, rows, prices_today, yields, years, today):
     Args:
         state (State): the account today (with its snapshots).
         rows (list): Buy, Sell, Deposit and Withdraw rows.
-        prices_today (dict[str, float]): today's price per share of every stock held.
+        prices_today (dict[str, float]): today's price per share of every stock held (agorot).
         yields (dict[str, float or list[float]]): yearly growth factor (or one per year) per stock held.
         years (int): how many years to simulate.
         today (date): today's date.

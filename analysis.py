@@ -50,7 +50,7 @@ def tax_on_selling(lots, shares, price, inflation):
     Args:
         lots (list[pf.Lot]): the lots of this stock, oldest first (not changed).
         shares (float): how many shares to sell (not more than are held).
-        price (float): today's price per share.
+        price (float): today's price per share (agorot).
         inflation (list[float]): yearly inflation factors from today.
 
     Returns:
@@ -58,9 +58,9 @@ def tax_on_selling(lots, shares, price, inflation):
     """
     copies = [pf.Lot(lot.stock, lot.shares, lot.cost, lot.t) for lot in lots]
     sold = pf.take_fifo(copies, lots[0].stock, shares)
-    value = shares * price
+    value = pf.shares_value(shares, price)
     fee = ic.trade_fee(value)
-    parts = [(part.shares * price, part.cost, pf.inflation_between(part.t, 0, inflation)) for part in sold]
+    parts = [(pf.shares_value(part.shares, price), part.cost, pf.inflation_between(part.t, 0, inflation)) for part in sold]
     cash, tax = pf.sell_lot_parts(parts, fee)
     return tax, fee, value
 
@@ -72,7 +72,7 @@ def shares_to_sell_for_tax(lots, price, tax_needed, inflation):
 
     Args:
         lots (list[pf.Lot]): the lots of this stock, oldest first.
-        price (float): today's price per share.
+        price (float): today's price per share (agorot).
         tax_needed (float): the tax the sale should pay (> 0).
         inflation (list[float]): yearly inflation factors from today.
 
@@ -101,7 +101,7 @@ def tax_break_suggestions(state, tax_breaks, prices_today, today, inflation):
     Args:
         state (pf.State): the account today.
         tax_breaks (list[pf.TaxBreak]): the tax breaks the user entered.
-        prices_today (dict[str, float]): today's price per share of every stock held.
+        prices_today (dict[str, float]): today's price per share of every stock held (agorot).
         today (date): today's date (only the break for today's year can still be used).
         inflation (list[float]): yearly inflation factors from today.
 
@@ -273,7 +273,7 @@ def stock_flows(stock, state, rows, today, stock_rows):
     flows = []
     for row in rows:
         if isinstance(row, pf.Buy) and row.stock == stock and row.date <= today:
-            value = row.shares * row.price
+            value = pf.shares_value(row.shares, row.price)
             fee = ic.trade_fee(value) if row.fee_paid else 0
             flows.append((pf.years_from_today(row.date, today), -(value + fee)))
     before, after = list(flows), list(flows)
@@ -295,7 +295,7 @@ def return_rows(state, rows, prices_today, today, inflation):
     Args:
         state (pf.State): the account today.
         rows (list): Buy, Sell, Deposit and Withdraw rows.
-        prices_today (dict[str, float]): today's price per share of every stock held.
+        prices_today (dict[str, float]): today's price per share of every stock held (agorot).
         today (date): today's date.
         inflation (list[float]): yearly inflation factors from today.
 

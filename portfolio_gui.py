@@ -321,7 +321,7 @@ class PortfolioApp:
         self.error_label(account, "free_months", 1, 3)
 
         self.rows_tree = self.make_tree(tab, [("Date", 90), ("Type", 70), ("Stock", 70), ("Shares", 70),
-                                              ("Price", 80), ("Fee paid", 60), ("Amount", 90)], height=10)
+                                              ("Price (ag.)", 80), ("Fee paid", 60), ("Amount", 90)], height=10)
         self.rows_tree.bind("<<TreeviewSelect>>", lambda event: self.on_row_selected())
         self.history_errors = ttk.Label(tab, style="Error.TLabel", wraplength=520, justify="left")
         self.history_errors.pack(anchor="w", pady=(4, 0))
@@ -341,7 +341,7 @@ class PortfolioApp:
 
         self.row_entries = {}
         fields = [("stock", "Stock ID (e.g. VOO)"), ("shares", "Number of shares"),
-                  ("price", "Price per share (₪)"), ("amount", "Amount (₪)")]
+                  ("price", "Price per share (agorot)"), ("amount", "Amount (₪)")]
         for i, (name, text) in enumerate(fields):
             ttk.Label(form, text=text).grid(row=3 + 2 * i, column=0, sticky="w")
             self.row_entries[name] = ttk.Entry(form, width=15)
@@ -657,7 +657,7 @@ class PortfolioApp:
         if not stocks:
             ttk.Label(self.stocks_frame, text="You hold no stocks today.").grid(row=0, column=0, sticky="w")
         else:
-            for column, text in enumerate(["Stock", "Shares", "Price today (₪)", "Yearly growth factor"]):
+            for column, text in enumerate(["Stock", "Shares", "Price today (agorot)", "Yearly growth factor"]):
                 ttk.Label(self.stocks_frame, text=text, style="Bold.TLabel").grid(row=0, column=column, sticky="w",
                                                                                   padx=(0, 10))
         for i, stock in enumerate(stocks):
