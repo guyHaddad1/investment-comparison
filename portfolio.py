@@ -29,10 +29,11 @@ The shared settings (INFLATION, TAX_RATE, REFUND_INTEREST, MONTHLY_FEE, trade fe
 investment_comparison.py. Past inflation (before today) uses INFLATION, or its first value if it is a list.
 """
 
+import bisect
 import calendar
 import json
-from dataclasses import dataclass, field
-from datetime import date
+from dataclasses import dataclass, field, replace
+from datetime import date, timedelta
 
 import investment_comparison as ic
 
@@ -340,6 +341,7 @@ class State:
     refunds_received: list = field(default_factory=list)  # (year, date, shekels paid)
     pending_refunds: list = field(default_factory=list)   # (year, base, t_year_end, t_paid, date): after today
     errors: list = field(default_factory=list)          # messages for the user
+    snapshots: list = field(default_factory=list)       # (t, cash, copy of the lots) after every event, for the chart
 
 
 def check_rows(rows, tax_breaks, today, opened_on):
@@ -479,6 +481,7 @@ def run_history(rows, tax_breaks, today, inflation, opened_on=None, free_months=
                 continue
             state.cash -= item.amount
             state.withdrawn += item.amount
+        state.snapshots.append((t, state.cash, [replace(lot) for lot in state.lots]))
 
     if t_last is not None:
         state.cash = grow_cash(state.cash, t_last, 0, inflation)  # until today
@@ -660,24 +663,169 @@ def simulate_future(state, prices_today, yields, years, today):
     return results, times, values
 
 
-def draw_portfolio_chart(ax, times, values, today):
+# ---------------------------- the chart: past and future ----------------------------
+
+def known_prices(rows, prices_today, today):
     """
-    Draw the future value of the portfolio on a matplotlib chart.
+    The prices the model knows for each stock: the price of every buy and sell up to today, and today's price.
+
+    Args:
+        rows (list): Buy, Sell, Deposit and Withdraw rows.
+        prices_today (dict[str, float]): today's price per share of every stock held.
+        today (date): today's date.
+
+    Returns:
+        dict[str, list[tuple[float, float]]]: per stock, (time in years from today, price), sorted by time. On the
+            same date the last row entered wins.
+    """
+    known = {}
+    for row in rows:
+        if isinstance(row, (Buy, Sell)) and row.date <= today:
+            known.setdefault(row.stock, {})[years_from_today(row.date, today)] = row.price
+    for stock, price in prices_today.items():
+        known.setdefault(stock, {})[0.0] = price
+    return {stock: sorted(points.items()) for stock, points in known.items()}
+
+
+def price_at(points, t):
+    """
+    An estimate of a stock's price at time t: between two known prices the price grows at a steady yearly rate
+    (p1 * (p2 / p1) ** ((t - t1) / (t2 - t1))). Before the first known price it is the first price, after the last one
+    the last price.
+
+    Args:
+        points (list[tuple[float, float]]): (time, price) known, sorted by time.
+        t (float): time in years from today.
+
+    Returns:
+        float: the price.
+    """
+    if t <= points[0][0]:
+        return points[0][1]
+    for (t1, p1), (t2, p2) in zip(points, points[1:]):
+        if t <= t2:
+            return p1 * (p2 / p1) ** ((t - t1) / (t2 - t1))
+    return points[-1][1]
+
+
+def past_lines(state, rows, prices_today, today, inflation):
+    """
+    The stocks (after the sell fee and the tax, if all sold then) and the cash account in the past, from the first
+    event until today. Sampled at every event and every month end. The past stock prices are estimated with
+    `price_at`, so the stocks line is only a rough estimate between the trade dates.
+
+    Args:
+        state (State): the account today (with its snapshots).
+        rows (list): Buy, Sell, Deposit and Withdraw rows.
+        prices_today (dict[str, float]): today's price per share of every stock held.
+        today (date): today's date.
+        inflation (list[float]): yearly inflation factors from today.
+
+    Returns:
+        tuple[list[float], list[float], list[float]]: times (years from today, <= 0), stocks values, cash values.
+    """
+    if not state.snapshots:
+        return [], [], []
+    snapshot_times = [snapshot[0] for snapshot in state.snapshots]
+    first_day = today + timedelta(days=snapshot_times[0] * DAYS_PER_YEAR)
+    month_times = [years_from_today(day, today) for day in month_ends(first_day, today)]
+    times = sorted(set(snapshot_times + month_times + [0.0]))
+    times = [t for t in times if snapshot_times[0] <= t <= 0]
+    known = known_prices(rows, prices_today, today)
+
+    stocks_values, cash_values = [], []
+    for t in times:
+        t_snapshot, cash, lots = state.snapshots[bisect.bisect_right(snapshot_times, t) - 1]
+        cash_values.append(grow_cash(cash, t_snapshot, t, inflation))
+        stocks = 0.0
+        for stock in {lot.stock for lot in lots}:
+            stock_lots = [lot for lot in lots if lot.stock == stock]
+            stocks += cash_out_stock(stock_lots, price_at(known[stock], t), t, inflation)
+        stocks_values.append(stocks)
+    return times, stocks_values, cash_values
+
+
+def chart_lines(state, rows, prices_today, yields, years, today):
+    """
+    The lines of the chart, from the first event until `years` years from today: the stocks (after the sell fee and
+    the tax, if all sold then), the cash account, and the total. The past part comes from `past_lines`, the future
+    part (one point per month) from `cash_at` and `money_at`, like `simulate_future`.
+
+    Args:
+        state (State): the account today (with its snapshots).
+        rows (list): Buy, Sell, Deposit and Withdraw rows.
+        prices_today (dict[str, float]): today's price per share of every stock held.
+        yields (dict[str, float or list[float]]): yearly growth factor (or one per year) per stock held.
+        years (int): how many years to simulate.
+        today (date): today's date.
+
+    Returns:
+        tuple[list[float], dict[str, list[float]]]: times in years from today, and the values of the lines
+            "stocks", "cash" and "total" at each time.
+    """
+    inflation = ic.per_year_list(ic.INFLATION, years)
+    yield_lists = {stock: ic.per_year_list(factor, years) for stock, factor in yields.items()}
+    fee_times = future_fee_times(state, today, years)
+
+    times, stocks, cash = past_lines(state, rows, prices_today, today, inflation)
+    times, stocks, cash = times[:-1], stocks[:-1], cash[:-1]  # today is the first point of the future part
+    for m in range(years * 12 + 1):
+        t = m / 12
+        cash_t = cash_at(t, state, fee_times, inflation)
+        times.append(t)
+        cash.append(cash_t)
+        stocks.append(money_at(t, state, prices_today, yield_lists, fee_times, inflation) - cash_t)
+    total = [s + c for s, c in zip(stocks, cash)]
+    return times, {"stocks": stocks, "cash": cash, "total": total}
+
+
+def time_to_date(t, today):
+    """
+    Turn a time in years from today back into a calendar date.
+
+    Args:
+        t (float): years from today.
+        today (date): today's date.
+
+    Returns:
+        date: the date.
+    """
+    return today + timedelta(days=round(t * DAYS_PER_YEAR))
+
+
+CHART_LINES = {  # name -> (label in the legend and next to the tick box, color)
+    "stocks": ("Stocks (after tax if sold)", "tab:blue"),
+    "cash": ("Cash account", "tab:green"),
+    "total": ("Total (stocks + cash)", "red"),
+    "deposit": ("Inflation deposit (deposits - withdrawals, + inflation)", "tab:orange"),
+}
+
+
+def draw_portfolio_chart(ax, times, lines, shown, today):
+    """
+    Draw the chosen lines, past and future, on a matplotlib chart with calendar dates and a dashed line at today.
 
     Args:
         ax (matplotlib.axes.Axes): the chart area to draw on.
         times (list[float]): times in years from today.
-        values (list[float]): the value at each time.
-        today (date): today's date (for the axis label).
+        lines (dict[str, list[float]]): the values of each line (names as in CHART_LINES).
+        shown (list[str]): the names of the lines to draw.
+        today (date): today's date.
 
     Returns:
         None
     """
-    ax.plot(times, values, label="Your portfolio", linewidth=2)
-    ax.set_xlabel(f"Years from today ({today})")
-    ax.set_ylabel("Money after tax if sold (₪)")
-    ax.set_title("Your portfolio in the future")
-    ax.legend()
+    days = [time_to_date(t, today) for t in times]
+    for name in shown:
+        label, color = CHART_LINES[name]
+        ax.plot(days, lines[name], label=label, color=color, linewidth=2)
+    ax.axvline(today, color="gray", linestyle="--", linewidth=1)
+    ax.text(today, 1.0, " today", transform=ax.get_xaxis_transform(), va="top", color="gray")
+    ax.set_xlabel("Date (past stock prices between trades are estimated)")
+    ax.set_ylabel("₪")
+    ax.set_title("Your portfolio: past and future")
+    if shown:
+        ax.legend(fontsize="small")
     ax.grid(alpha=0.3)
 
 

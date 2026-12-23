@@ -10,6 +10,10 @@ Suggestion 1: how much to sell today to use this year's tax break.
         - the answer is rounded up to a whole share.
     The tax on that sale comes back as the refund, so what it really costs is the sell fee (plus the tax above the
     break, if rounding up makes the tax a bit larger).
+
+Comparison 1: an inflation deposit.
+    What the investor would have if every deposit had gone into a deposit that only grows with inflation (no tax, no
+    fees), and every withdrawal had been taken out of it on its date.
 """
 
 import math
@@ -135,3 +139,27 @@ def tax_break_suggestions(state, tax_breaks, prices_today, today, inflation):
             text += f" ({shekels(extra)} above the break, not refunded)"
         lines.append(text + ".")
     return lines
+
+
+def inflation_deposit(rows, times, today, inflation):
+    """
+    The inflation deposit at each time: every deposit grows with inflation from its date, and every withdrawal is
+    taken out on its date (and also "grows" with inflation, since that money is no longer in the deposit).
+
+    Args:
+        rows (list): Buy, Sell, Deposit and Withdraw rows (only Deposit and Withdraw count).
+        times (list[float]): times in years from today.
+        today (date): today's date.
+        inflation (list[float]): yearly inflation factors from today.
+
+    Returns:
+        list[float]: the deposit's value at each time.
+    """
+    flows = []  # (time, + amount for a deposit / - amount for a withdraw)
+    for row in rows:
+        if isinstance(row, pf.Deposit):
+            flows.append((pf.years_from_today(row.date, today), row.amount))
+        elif isinstance(row, pf.Withdraw):
+            flows.append((pf.years_from_today(row.date, today), -row.amount))
+    return [sum(amount * pf.inflation_between(t_flow, t, inflation) for t_flow, amount in flows if t_flow <= t)
+            for t in times]

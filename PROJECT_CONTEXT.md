@@ -251,16 +251,24 @@ A second, real-world mode: the investor enters **his own history** instead of co
 
 ### Results
 - **Today:** deposited, withdrawn, broker fees paid, the date the free months end, the cash account (may be negative), stocks value, the value after fees and tax if everything is sold today, the tax paid per year, the refunds received and expected.
-- A table per stock (shares, cost, value today, what is left if sold today), a table per future year (0 = today), and a monthly chart.
+- A table per stock (shares, cost, value today, what is left if sold today), a table per future year (0 = today), and a chart.
+- **The chart** shows the past (from the first event) and the future (to today + Years), with calendar dates and a dashed line at today. Each line has a tick box above the chart; only **Total** is ticked by default, and ticking redraws without running again:
+  1. **Stocks**: what the stocks would give if sold then (after the sell fee and the tax).
+  2. **Cash account**: the balance (may be negative).
+  3. **Total** = stocks + cash. From today on it is the same as the years table.
+  4. **Inflation deposit** (from `analysis.py`): every deposit goes in on its date and every withdrawal comes out on its date; it only grows with inflation (no tax, no fees, no new money after today).
+- **Past stock prices are estimated:** the model only knows a stock's price on its trade dates and today. In between, the price grows at a steady yearly rate (`price_at`, geometric interpolation), so the past part of the stocks and total lines is a rough estimate. Past inflation uses INFLATION (or its first value).
+- How the past is computed: `run_history` keeps a snapshot (time, cash, lots) after every event. At every event and every month end, the last snapshot is used; the cash grows with `grow_cash` (a debt grows with inflation) and every stock is valued with `cash_out_stock` at the estimated price. The future part (one point per month) uses `cash_at` and `money_at`.
 
 ### Code
-- `portfolio.py`: the rows (`Buy`, `Sell`, `Deposit`, `Withdraw`, `TaxBreak`), `Lot`, `State`; `years_from_today`, `inflation_between`, `refund_paid`; `month_ends`, `add_months`, `monthly_fee`, `grow_cash`, `add_trade_fee` (the cash account and the fees); `take_fifo`, `sell_lot_parts`; `check_rows`, `run_history` (the history → `State`); `summary_today`, `cash_at`, `money_at`, `future_fee_times`, `simulate_future`, `draw_portfolio_chart`; `save_portfolio`, `load_portfolio` (JSON). It reuses `trade_fee`, `tax_on_sale`, `sell_together`, `growth_between` and the parse functions from `investment_comparison.py`.
+- `portfolio.py`: the rows (`Buy`, `Sell`, `Deposit`, `Withdraw`, `TaxBreak`), `Lot`, `State`; `years_from_today`, `inflation_between`, `refund_paid`; `month_ends`, `add_months`, `monthly_fee`, `grow_cash`, `add_trade_fee` (the cash account and the fees); `take_fifo`, `sell_lot_parts`; `check_rows`, `run_history` (the history → `State`); `summary_today`, `cash_at`, `money_at`, `future_fee_times`, `simulate_future`; `known_prices`, `price_at`, `past_lines`, `chart_lines`, `CHART_LINES`, `draw_portfolio_chart` (the chart); `save_portfolio`, `load_portfolio` (JSON). It reuses `trade_fee`, `tax_on_sale`, `sell_together`, `growth_between` and the parse functions from `investment_comparison.py`.
 - `portfolio_gui.py`: `PortfolioApp` with three tabs (Transactions, Tax breaks, Today and future), Open / Save / Run, and the results on the right.
 
 ### Checks
 - One lot held, no fees → equals Person 2 (K = 3, `VALUE_TODAY = 5832` → year 5 = 83,186).
 - Free months and fee offset: opened 2024-01-10, N = 24, today 2026-03-31 → fees 45 (Jan–Mar 2026); a ₪4.65 buy fee in a month → that month's fee 10.35; a ₪20 fee → 0; an unticked fee → 15; a trade in a free month → no effect.
 - Cash account (N = 0): deposit 1000 on Jan 10, today Mar 31 → 1000 − 3 × 15 = 955. With 1000 cash and no stocks, the future value is 1000 − 180 per year. A negative balance grows by inflation between events (checked against a hand loop).
+- Chart lines: cash right after a buy (deposit 1000, buy 600 → 400) and after the first monthly fee (385); total today = the "sell everything today" value; the future part = `simulate_future`; `price_at` between (−2, 100) and (0, 121) at −1 = 110.
 - A FIFO sale over two lots, a buy that uses cash from an earlier sale, refunds (capped at the year's tax, with inflation and interest from Dec 31, none without a date) and the error messages are checked by hand calculations.
 
 ---
@@ -280,6 +288,11 @@ A module for analysis, comparisons and suggestions on top of portfolio mode (mor
 - The tax on that sale comes back as the refund, so its real cost is the sell fee (and a buy fee if the shares are bought back), plus any tax above the break.
 - Functions: `tax_on_selling`, `shares_to_sell_for_tax`, `tax_break_suggestions` (returns the lines to show).
 - Checks (no fees, inflation 1.0, 20 shares that cost ₪100, price ₪200): break ₪200 → 8 shares; with ₪150 tax already paid → 2 shares; break ₪212.50 → 9 shares (exactly 8.50, ₪12.50 above the break); an older lot of 5 shares with no gain first → 13 shares. With fees and inflation: the suggested number pays enough and one share less does not.
+
+### Comparison 1: an inflation deposit
+- What you would have if every deposit had gone into a deposit that only grows with inflation (no tax, no fees), and every withdrawal had been taken out of it on its date: at time t, `Σ deposits × inflation since the deposit − Σ withdrawals × inflation since the withdrawal` (rows up to t). It is line 4 of the portfolio chart.
+- Function: `inflation_deposit(rows, times, today, inflation)`.
+- Check (INFLATION 1.03): ₪1000 on 2025-01-01 + ₪1000 on 2025-08-20 → today `1000·1.03^(d1/365.25) + 1000·1.03^(d2/365.25)`, one year later × 1.03; a withdrawal subtracts its grown amount.
 
 ---
 

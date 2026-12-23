@@ -7,7 +7,8 @@ Left side, three tabs:
     2. Tax breaks: one per year, with the date the refund arrived (if it did).
     3. Today and future: today's price and the future yield of each stock held, and how many years to simulate.
        The Run button is under the tabs.
-Right side: the results (today's summary, a table per stock, the yearly future values and a chart).
+Right side: the results (today's summary, a table per stock, the yearly future values and a chart of the past
+    and the future, with tick boxes for its lines: stocks, cash, total (the default) and an inflation deposit).
 
 If a field is empty or invalid, a red message under it says what is wrong, and nothing the user typed is erased.
 
@@ -729,7 +730,10 @@ class PortfolioApp:
         self.show_summary(state, stock_rows, total_today)
         suggestions = an.tax_break_suggestions(state, self.tax_breaks, prices, self.today, inflation)
         self.suggestions.config(text="\n".join(suggestions))
-        self.show_future(results, times, values)
+        chart_times, lines = pf.chart_lines(state, self.rows, prices, yields, years, self.today)
+        lines["deposit"] = an.inflation_deposit(self.rows, chart_times, self.today, inflation)
+        self.chart = (chart_times, lines)
+        self.show_future(results)
         self.set_status("Done. Change anything and press Run again.")
 
     # ------------------------------ open and save ------------------------------
@@ -803,13 +807,23 @@ class PortfolioApp:
                                                  ("If sold today", 100)], height=6)
         self.years_tree = self.make_tree(right, [("Year", 50), ("Date", 90), ("If sold then", 100)], height=6)
 
+        ticks = ttk.Frame(frame)
+        ticks.pack(anchor="w", pady=(10, 0))
+        ttk.Label(ticks, text="Show on the chart:").grid(row=0, column=0, rowspan=2, sticky="n")
+        self.chart = None  # (times, lines) of the last Run
+        self.show_line = {}
+        for i, (name, (label, color)) in enumerate(pf.CHART_LINES.items()):
+            self.show_line[name] = tk.BooleanVar(value=(name == "total"))  # only the total by default
+            ttk.Checkbutton(ticks, text=label, variable=self.show_line[name], command=self.draw_chart).grid(
+                row=i // 2, column=1 + i % 2, sticky="w", padx=(10, 0))
+
         self.figure = Figure(figsize=(7, 3.5), layout="tight")  # re-fits the labels whenever the window size changes
         self.ax = self.figure.add_subplot()
         self.ax.set_axis_off()
         self.ax.text(0.5, 0.5, "Press Run to see the results", ha="center", va="center", color="gray")
         self.canvas = FigureCanvasTkAgg(self.figure, master=frame)
         NavigationToolbar2Tk(self.canvas, frame)
-        self.canvas.get_tk_widget().pack(fill="both", expand=True, pady=(10, 0))
+        self.canvas.get_tk_widget().pack(fill="both", expand=True, pady=(5, 0))
 
     def show_summary(self, state, stock_rows, total_today):
         """
@@ -851,15 +865,13 @@ class PortfolioApp:
             self.stocks_tree.insert("", "end", values=(row["stock"], f"{row['shares']:g}", money(row["cost"]),
                                                        money(row["value"]), money(row["after_tax"])))
 
-    def show_future(self, results, times, values):
+    def show_future(self, results):
         """
-        Show the yearly future values and draw the monthly chart.
+        Show the yearly future values and draw the chart.
 
         Args:
             results (dict[int, float]): the value at each full year (0 = today).
-            times (list[float]): one time per month from today, in years.
-            values (list[float]): the value at each time.
-    Co
+
         Returns:
             None
         """
@@ -867,10 +879,22 @@ class PortfolioApp:
         for year, value in results.items():
             day = f"{self.today.year + year}-{self.today:%m-%d}"  # the same day, `year` years from today
             self.years_tree.insert("", "end", values=(year, day, money(value)))
+        self.draw_chart()
 
+    def draw_chart(self):
+        """
+        Draw the lines that are ticked (nothing to draw before the first Run).
+
+        Returns:
+            None
+        """
+        if self.chart is None:
+            return
+        times, lines = self.chart
+        shown = [name for name in pf.CHART_LINES if self.show_line[name].get()]
         self.ax.clear()
         self.ax.set_axis_on()
-        pf.draw_portfolio_chart(self.ax, times, values, self.today)
+        pf.draw_portfolio_chart(self.ax, times, lines, shown, self.today)
         self.canvas.draw()
 
 
