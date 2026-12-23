@@ -36,7 +36,7 @@ ROW_TYPES = ["Buy", "Sell", "Deposit", "Withdraw"]
 # kind: "factor" = a yearly factor or a list of them (as typed), "percent" = typed as %, stored as a fraction,
 # "interest" = typed as % a year, stored as 1 + rate, "shekels" = a plain amount.
 MODEL_SETTINGS = [
-    ("INFLATION", "Inflation (yearly factor, e.g. 1.03 = 3%;\nor one per year: 1.03, 1.025, ...)", "factor"),
+    ("INFLATION", "Inflation (yearly factor, e.g. 1.03 = 3%; or one per year:\n1.03, 1.025, ...). For the future, and for past\nmonths missing from israel_cpi.csv", "factor"),
     ("TAX_RATE", "Tax on the real gain (%)", "percent"),
     ("REFUND_INTEREST", "Interest on a late tax refund (% a year, simple)", "interest"),
     ("MONTHLY_FEE", "Monthly broker fee (₪)", "shekels"),
@@ -111,6 +111,21 @@ def apply_settings(texts):
         for name, value in values.items():
             setattr(ic, name, value)
     return problems
+
+
+def cpi_text():
+    """
+    Which past months use Israel's monthly CPI (from israel_cpi.csv).
+
+    Returns:
+        str: e.g. "Past inflation: Israel's monthly CPI from israel_cpi.csv (2023-01 to 2026-11); other months use
+            the inflation below."
+    """
+    if not pf.MONTHLY_CPI:
+        return "Past inflation: israel_cpi.csv was not found, so the inflation below is used for every month."
+    first, last = min(pf.MONTHLY_CPI), max(pf.MONTHLY_CPI)
+    return (f"Past inflation: Israel's monthly CPI from israel_cpi.csv ({first[0]}-{first[1]:02d} to "
+            f"{last[0]}-{last[1]:02d});\nother months use the inflation below. Add a line there every month.")
 
 
 def changed_settings():
@@ -721,7 +736,7 @@ class PortfolioApp:
         frame = ttk.Frame(dialog, padding=15)
         frame.pack(fill="both", expand=True)
         ttk.Label(frame, text="These settings are the same for every portfolio and usually don't need to change.\n"
-                              "They are saved with your file (Save).", foreground="gray",
+                              "They are saved with your file (Save).\n" + cpi_text(), foreground="gray",
                   justify="left").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
         entries, errors = {}, {}
         for i, (name, label, kind) in enumerate(MODEL_SETTINGS):
@@ -806,7 +821,7 @@ class PortfolioApp:
         Returns:
             pf.State: the account today (with its errors).
         """
-        inflation = ic.per_year_list(ic.INFLATION, 1)
+        inflation = pf.make_inflation(1, self.today)
         account = self.read_account()
         if account is None:
             state = pf.run_history(self.rows, self.tax_breaks, self.today, inflation)
@@ -895,7 +910,7 @@ class PortfolioApp:
         if future is None:
             return
         prices, yields, years = future
-        inflation = ic.per_year_list(ic.INFLATION, years)
+        inflation = pf.make_inflation(years, self.today)
         stock_rows, total_today = pf.summary_today(state, prices, inflation)
         results, times, values = pf.simulate_future(state, prices, yields, years, self.today)
         returns = an.return_rows(state, self.rows, prices, self.today, inflation)

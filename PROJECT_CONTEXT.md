@@ -244,6 +244,15 @@ A second, real-world mode: the investor enters **his own history** instead of co
 - The persons window (`gui.py`) doesn't have it. `FREE_MONTHS` is not in it (it is a field in tab 1).
 - Code: `MODEL_SETTINGS`, `DEFAULT_SETTINGS`, `setting_to_text`, `setting_from_text`, `apply_settings`, `changed_settings` (no GUI, tested directly) and `PortfolioApp.open_settings`, `show_setting_texts`, `settings_changed`.
 
+### Past inflation: Israel's monthly CPI (`israel_cpi.csv`)
+- The past (before today) uses the real monthly CPI change from `israel_cpi.csv` (lines `YYYY-MM,change in %`, lines starting with `#` are comments; Central Bureau of Statistics figures rounded to 0.1%, from 2023-01). **Add a line every month** (published on the 15th of the next month).
+- A month's change is **spread evenly over its days**: using d of the month's D days gives `factor ** (d / D)`.
+- A month **not in the file** (before 2023, or after the last line, e.g. the current month) uses the Settings inflation (its first value if it is a list) per day: `INFLATION ** (days / 365.25)`, the old rule. **The future** is unchanged: the Settings inflation (one factor or a list per year).
+- Everything that uses inflation goes through `inflation_between` (the tax on real gain, a negative cash balance, refunds, the inflation deposit), so all of it uses the CPI. "Above inflation" in the yearly return uses the real average inflation of the period.
+- Code (`portfolio.py`): `load_monthly_cpi`, `MONTHLY_CPI` (loaded at import; tests set it to `{}` for the old rule), `Inflation(future, today)` and `make_inflation(years, today)` (what is passed as `inflation`), `past_inflation`, `inflation_between` (a plain list still means the old rule). The Settings dialog shows which months the file covers.
+- Checks: 2023 compounds to 1.0304 and 2024 to 1.0324; April 2026 = 1.012, half of it = 1.012^0.5; November 2026 + December 1–23 (missing) = 0.998 × 1.03^(22/365.25); before 2023 = the old rule; a lot bought 2025-01-01 and sold 2026-01-01 is taxed with the 2025 CPI (1.0272); a debt over April 2026 grows 1.2%.
+- On the user's file: the inflation since April 2023 is 9.2% instead of 11.5% at a flat 3%, so the inflation deposit today is ₪131,205 (not ₪133,584), the tax if sold today is a bit higher (smaller inflation deduction) and the yearly return is 7.5% above inflation (after tax) instead of 7.1%.
+
 ### Rules
 - **The cash account:** everything goes through it. A **deposit** adds to it. A **buy** is paid from it (price + buy fee), **even if that makes it negative**. A **sale** (after the sell fee and the tax) and a **refund** are added to it. A **withdraw** can't take more than the cash there.
 - **Monthly broker fee:** taken from the cash account on the **last day of every month**, from the month the account was opened, in the past and in the future. Buys and fees can make the balance **negative** (a withdraw can't); a negative balance grows with inflation (like a loan), positive cash earns nothing.

@@ -14,7 +14,7 @@ Suggestion 1: how much to sell today to use this year's tax break.
 Analysis 1: the yearly return, of the whole portfolio and of every stock ever traded.
     Money-weighted (like Excel's XIRR): the one yearly rate r for which all the money in and out, grown at r until
     today, adds up to zero, so it counts when each shekel went in. Shown before tax and after tax (if everything
-    were sold today), and above inflation: (1 + r) / INFLATION - 1. Under a year, the plain return over the period
+    were sold today), and above inflation: (1 + r) / I - 1, I = the average yearly inflation of the period. Under a year, the plain return over the period
     is shown instead (annualizing a short period gives misleading numbers).
 
 Comparison 1: an inflation deposit.
@@ -206,7 +206,7 @@ def describe_return(flows, inflation):
 
     Args:
         flows (list[tuple[float, float]]): (time in years from today, amount), as in `yearly_return`.
-        inflation (list[float]): yearly inflation factors from today (the past uses inflation[0]).
+        inflation (pf.Inflation or list[float]): the inflation (the real inflation of the period is used).
 
     Returns:
         str: e.g. "12.3% a year (+9.0% above inflation)", "+5.0% in 3 months (+4.3% above inflation)" or "n/a".
@@ -214,17 +214,19 @@ def describe_return(flows, inflation):
     money_in = -sum(amount for t, amount in flows if amount < 0)
     if not flows or money_in <= 0:
         return "n/a"
-    years = max(t for t, amount in flows) - min(t for t, amount in flows)
+    t_first, t_last = min(t for t, amount in flows), max(t for t, amount in flows)
+    years = t_last - t_first
+    period_inflation = pf.inflation_between(t_first, t_last, inflation)
     if years < 1:
         result = sum(amount for t, amount in flows if amount > 0) / money_in - 1
-        real = (1 + result) / inflation[0] ** years - 1
+        real = (1 + result) / period_inflation - 1
         months = max(round(years * 12), 1)
         text = f"{result:+.1%} in {months} month{'s' if months > 1 else ''}"
     else:
         result = yearly_return(flows)
         if result is None:
             return "n/a"
-        real = (1 + result) / inflation[0] - 1
+        real = (1 + result) / period_inflation ** (1 / years) - 1  # the period's average yearly inflation
         text = f"{result:.1%} a year"
     return f"{text} ({abs(real):.1%} {'above' if real >= 0 else 'below'} inflation)"
 

@@ -26,18 +26,86 @@ Rules:
 
 Times: rows use calendar dates. Inside the code a time is in years from today (negative = in the past).
 The shared settings (INFLATION, TAX_RATE, REFUND_INTEREST, MONTHLY_FEE, trade fees) are the ones in
-investment_comparison.py. Past inflation (before today) uses INFLATION, or its first value if it is a list.
+investment_comparison.py.
+Past inflation (before today) uses Israel's monthly CPI from israel_cpi.csv: a month's change is spread evenly over
+its days. A month that is not in the file uses INFLATION (its first value if it is a list) per day. The future uses
+INFLATION (one factor, or a list per year).
 """
 
 import bisect
 import calendar
 import json
+import os
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 
 import investment_comparison as ic
 
 DAYS_PER_YEAR = 365.25
+CPI_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "israel_cpi.csv")
+
+
+def load_monthly_cpi(path):
+    """
+    Read the monthly CPI file: lines "YYYY-MM,change in %" (lines starting with # are comments, the first other line
+    is the header).
+
+    Args:
+        path (str): the CSV file.
+
+    Returns:
+        dict[tuple[int, int], float]: (year, month) -> the month's inflation factor (e.g. 0.3% -> 1.003).
+            Empty if the file doesn't exist.
+
+    Raises:
+        ValueError: if a line is not valid (with its line number).
+    """
+    if not os.path.exists(path):
+        return {}
+    factors = {}
+    with open(path, encoding="utf-8") as file:
+        lines = [(number, line.strip()) for number, line in enumerate(file, 1)]
+    lines = [(number, line) for number, line in lines if line and not line.startswith("#")]
+    for number, line in lines[1:]:  # skip the header
+        try:
+            month_text, change = line.split(",")
+            year, month = (int(part) for part in month_text.split("-"))
+            if not 1 <= month <= 12:
+                raise ValueError
+            factors[(year, month)] = 1 + float(change) / 100
+        except ValueError:
+            raise ValueError(f"{os.path.basename(path)}, line {number}: expected 'YYYY-MM,change in %', got '{line}'.")
+    return factors
+
+
+MONTHLY_CPI = load_monthly_cpi(CPI_FILE)  # the past inflation, month by month (tests may replace it)
+
+
+@dataclass
+class Inflation:
+    """The inflation the model uses: the monthly CPI for the past (relative to `today`), `future` after today."""
+    future: list   # yearly factors from today (future[0] is also used for past months missing from MONTHLY_CPI)
+    today: date
+
+    def __getitem__(self, year):
+        return self.future[year]
+
+    def __len__(self):
+        return len(self.future)
+
+
+def make_inflation(years, today):
+    """
+    The inflation for a run: the past from MONTHLY_CPI, the future from INFLATION.
+
+    Args:
+        years (int): how many years are simulated.
+        today (date): today's date.
+
+    Returns:
+        Inflation: to pass wherever an `inflation` argument is needed.
+    """
+    return Inflation(ic.per_year_list(ic.INFLATION, years), today)
 
 
 # ---------------------------- the user's rows ----------------------------
@@ -132,22 +200,59 @@ def year_end(year, today):
     return years_from_today(date(year, 12, 31), today)
 
 
+def past_inflation(day_start, day_end, fallback):
+    """
+    Inflation between two moments of the past, month by month: each month in MONTHLY_CPI gives
+    factor ** (days used / days in the month); a month not in it gives fallback ** (days / 365.25).
+
+    Args:
+        day_start (float): start, as a day number (date.toordinal(), may have a fraction).
+        day_end (float): end, as a day number (>= day_start).
+        fallback (float): the yearly factor for the months missing from MONTHLY_CPI.
+
+    Returns:
+        float: the inflation factor.
+    """
+    total = 1.0
+    day = date.fromordinal(int(day_start))
+    year, month = day.year, day.month
+    while True:
+        month_start = date(year, month, 1).toordinal()
+        month_days = calendar.monthrange(year, month)[1]
+        if month_start >= day_end:
+            return total
+        overlap = min(day_end, month_start + month_days) - max(day_start, month_start)
+        if overlap > 0:
+            if (year, month) in MONTHLY_CPI:
+                total *= MONTHLY_CPI[(year, month)] ** (overlap / month_days)
+            else:
+                total *= fallback ** (overlap / DAYS_PER_YEAR)
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+
+
 def inflation_between(t_start, t_end, inflation):
     """
-    Inflation from t_start to t_end. The part before today uses inflation[0] for every year, the part after today
-    uses the yearly list (like the original investment in investment_comparison.py).
+    Inflation from t_start to t_end. The part before today uses the monthly CPI (`past_inflation`) when `inflation`
+    is an Inflation, or inflation[0] for every year when it is a plain list; the part after today uses the yearly
+    list (like the original investment in investment_comparison.py).
 
     Args:
         t_start (float): start time in years from today (may be negative).
         t_end (float): end time in years from today (>= t_start).
-        inflation (list[float]): yearly inflation factors from today.
+        inflation (Inflation or list[float]): the inflation (see make_inflation), or yearly factors from today.
 
     Returns:
         float: the inflation factor.
     """
     past_years = max(min(t_end, 0) - t_start, 0)
-    past = inflation[0] ** past_years
-    future = ic.growth_between(inflation, max(t_start, 0), t_end) if t_end > 0 else 1.0
+    if past_years == 0:
+        past = 1.0
+    elif isinstance(inflation, Inflation):
+        today = inflation.today.toordinal()
+        past = past_inflation(today + t_start * DAYS_PER_YEAR, today + min(t_end, 0) * DAYS_PER_YEAR, inflation[0])
+    else:
+        past = inflation[0] ** past_years
+    future = ic.growth_between(list(inflation), max(t_start, 0), t_end) if t_end > 0 else 1.0
     return past * future
 
 
@@ -652,7 +757,7 @@ def simulate_future(state, prices_today, yields, years, today):
             times (list[float]): one time per month from today, in years.
             values (list[float]): the value at each time in `times`.
     """
-    inflation = ic.per_year_list(ic.INFLATION, years)
+    inflation = make_inflation(years, today)
     yield_lists = {stock: ic.per_year_list(factor, years) for stock, factor in yields.items()}
     fee_times = future_fee_times(state, today, years)
 
@@ -765,7 +870,7 @@ def chart_lines(state, rows, prices_today, yields, years, today):
         tuple[list[float], dict[str, list[float]]]: times in years from today, and the values of the lines
             "stocks", "cash" and "total" at each time.
     """
-    inflation = ic.per_year_list(ic.INFLATION, years)
+    inflation = make_inflation(years, today)
     yield_lists = {stock: ic.per_year_list(factor, years) for stock, factor in yields.items()}
     fee_times = future_fee_times(state, today, years)
 
