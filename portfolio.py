@@ -341,6 +341,7 @@ class State:
     refunds_received: list = field(default_factory=list)  # (year, date, shekels paid)
     pending_refunds: list = field(default_factory=list)   # (year, base, t_year_end, t_paid, date): after today
     errors: list = field(default_factory=list)          # messages for the user
+    sales: list = field(default_factory=list)           # (stock, t, value, sell fee, tax) of every sale
     snapshots: list = field(default_factory=list)       # (t, cash, copy of the lots) after every event, for the chart
 
 
@@ -471,6 +472,7 @@ def run_history(rows, tax_breaks, today, inflation, opened_on=None, free_months=
                      for lot in take_fifo(state.lots, item.stock, item.shares)]
             cash, tax = sell_lot_parts(parts, fee)
             state.cash += cash
+            state.sales.append((item.stock, t, value, fee, tax))
             add_trade_fee(state, day, fee)
             state.tax_by_year[day.year] = state.tax_by_year.get(day.year, 0) + tax
         elif isinstance(item, Withdraw):

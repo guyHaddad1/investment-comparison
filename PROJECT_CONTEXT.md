@@ -289,6 +289,16 @@ A module for analysis, comparisons and suggestions on top of portfolio mode (mor
 - Functions: `tax_on_selling`, `shares_to_sell_for_tax`, `tax_break_suggestions` (returns the lines to show).
 - Checks (no fees, inflation 1.0, 20 shares that cost ₪100, price ₪200): break ₪200 → 8 shares; with ₪150 tax already paid → 2 shares; break ₪212.50 → 9 shares (exactly 8.50, ₪12.50 above the break); an older lot of 5 shares with no gain first → 13 shares. With fees and inflation: the suggested number pays enough and one share less does not.
 
+### Analysis 1: yearly return (in total and per stock)
+- **Money-weighted yearly return** (like Excel's XIRR): the one yearly rate r for which every flow, grown at r until today, adds up to zero: `Σ amount × (1 + r)^(−t) = 0` (t in years from today, money in < 0, money out and today's value > 0). Found by halving the range [−99%, +1000%] (`yearly_return`). It counts when each shekel went in, unlike profit / deposits.
+- **Whole portfolio:** deposits in, withdrawals out, and today's value: **before tax** = cash + market value of the stocks; **after tax** = "If you sell everything today". Monthly and trade fees, taxes and received refunds are already in the cash; expected refunds are not counted.
+- **Per stock** (every stock ever bought, held or sold): each buy in (price × shares + buy fee); each sale out (value − sell fee, and − its tax for after tax, from `State.sales`); today's value if held (market value / `cash_out_stock`).
+- **Above inflation:** `(1 + r) / INFLATION − 1`.
+- **Under a year** (from the first flow to the last: today if held, the last sale if sold): the plain return over the period is shown instead, `R = money out / money in − 1`, e.g. "+5.0% in 3 months"; above inflation: `(1 + R) / INFLATION^years − 1`.
+- Shown in the portfolio window: one summary line (the whole portfolio after tax) and the "Yearly return" tab next to "Stocks today" (Stock | Since | Before tax | After tax).
+- Functions: `yearly_return`, `describe_return`, `portfolio_flows`, `stock_flows`, `return_rows`.
+- Checks (no fees, INFLATION 1.03): 1000 → 1210 in 2 years = 10.0% a year (6.8% above inflation); 1000 two years ago + 1000 one year ago → 2310 = 10.0%; a withdrawal counts as money out; 1000 → 1050 in 3 months = "+5.0% in 3 months"; a stock sold after 1.5 years for 1100 = 1.1^(1/1.5) − 1 before tax, and with its real tax after tax; a stock sold after 10 months → the plain return.
+
 ### Comparison 1: an inflation deposit
 - What you would have if every deposit had gone into a deposit that only grows with inflation (no tax, no fees), and every withdrawal had been taken out of it on its date: at time t, `Σ deposits × inflation since the deposit − Σ withdrawals × inflation since the withdrawal` (rows up to t). It is line 4 of the portfolio chart.
 - Function: `inflation_deposit(rows, times, today, inflation)`.

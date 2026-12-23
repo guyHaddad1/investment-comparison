@@ -727,7 +727,11 @@ class PortfolioApp:
         inflation = ic.per_year_list(ic.INFLATION, years)
         stock_rows, total_today = pf.summary_today(state, prices, inflation)
         results, times, values = pf.simulate_future(state, prices, yields, years, self.today)
-        self.show_summary(state, stock_rows, total_today)
+        returns = an.return_rows(state, self.rows, prices, self.today, inflation)
+        self.show_summary(state, stock_rows, total_today, returns[0][3])
+        self.returns_tree.delete(*self.returns_tree.get_children())
+        for i, row in enumerate(returns):
+            self.returns_tree.insert("", "end", values=row, tags=("all",) if i == 0 else ())
         suggestions = an.tax_break_suggestions(state, self.tax_breaks, prices, self.today, inflation)
         self.suggestions.config(text="\n".join(suggestions))
         chart_times, lines = pf.chart_lines(state, self.rows, prices, yields, years, self.today)
@@ -803,8 +807,16 @@ class PortfolioApp:
         left, right = ttk.Frame(tables), ttk.Frame(tables)
         left.pack(side="left", fill="both", expand=True)
         right.pack(side="left", fill="both", expand=True, padx=(10, 0))
-        self.stocks_tree = self.make_tree(left, [("Stock", 70), ("Shares", 70), ("Cost", 90), ("Value today", 90),
-                                                 ("If sold today", 100)], height=6)
+        tables_tabs = ttk.Notebook(left)
+        tables_tabs.pack(fill="both", expand=True)
+        stocks_tab, returns_tab = ttk.Frame(tables_tabs), ttk.Frame(tables_tabs)
+        tables_tabs.add(stocks_tab, text="Stocks today")
+        tables_tabs.add(returns_tab, text="Yearly return")
+        self.stocks_tree = self.make_tree(stocks_tab, [("Stock", 70), ("Shares", 70), ("Cost", 90),
+                                                       ("Value today", 90), ("If sold today", 100)], height=5)
+        self.returns_tree = self.make_tree(returns_tab, [("Stock", 70), ("Since", 80), ("Before tax", 195),
+                                                         ("After tax", 195)], height=5)
+        self.returns_tree.tag_configure("all", font=self.bold_font)
         self.years_tree = self.make_tree(right, [("Year", 50), ("Date", 90), ("If sold then", 100)], height=6)
 
         ticks = ttk.Frame(frame)
@@ -817,7 +829,7 @@ class PortfolioApp:
             ttk.Checkbutton(ticks, text=label, variable=self.show_line[name], command=self.draw_chart).grid(
                 row=i // 2, column=1 + i % 2, sticky="w", padx=(10, 0))
 
-        self.figure = Figure(figsize=(7, 3.5), layout="tight")  # re-fits the labels whenever the window size changes
+        self.figure = Figure(figsize=(7, 3.1), layout="tight")  # re-fits the labels whenever the window size changes
         self.ax = self.figure.add_subplot()
         self.ax.set_axis_off()
         self.ax.text(0.5, 0.5, "Press Run to see the results", ha="center", va="center", color="gray")
@@ -825,7 +837,7 @@ class PortfolioApp:
         NavigationToolbar2Tk(self.canvas, frame)
         self.canvas.get_tk_widget().pack(fill="both", expand=True, pady=(5, 0))
 
-    def show_summary(self, state, stock_rows, total_today):
+    def show_summary(self, state, stock_rows, total_today, yearly_return):
         """
         Show the account today: the money in and out, the cash, the stocks, the tax and the refunds.
 
@@ -833,6 +845,7 @@ class PortfolioApp:
             state (pf.State): the account today.
             stock_rows (list[dict]): one dict per stock held (from pf.summary_today).
             total_today (float): the value if everything is sold today.
+            yearly_return (str): the yearly return of the whole portfolio after tax (from an.return_rows).
 
         Returns:
             None
@@ -851,6 +864,7 @@ class PortfolioApp:
             ("Cash in the account", money(state.cash)),
             ("Stocks value today (before tax)", money(sum(row["value"] for row in stock_rows))),
             ("If you sell everything today (after fees and tax)", money(total_today)),
+            ("Yearly return (after tax; more in the 'Yearly return' tab)", yearly_return),
             ("Tax paid on sales", taxes),
             ("Refunds received", received or "none"),
             ("Refunds expected", expected),
