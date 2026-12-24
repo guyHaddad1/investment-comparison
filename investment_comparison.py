@@ -17,12 +17,12 @@ Person 5: Like Person 4, but at t = 1 he sells only the share he needs to
           The rest stays invested and is taxed at the end, like Person 2.
 
 Tax rule (real gain only):
-    tax = TAX_RATE * (value_at_sale - sell_fee - cost * inflation_over_holding_period)
+    tax = tax_rate * (value_at_sale - sell_fee - cost * inflation_over_holding_period)
     (no tax if this is negative)
     cost = the cash paid for the stocks, buy fee included.
 
 Trade fees: every buy and every sale of stocks worth X costs
-    max(TRADE_FEE_RATE * X, MIN_TRADE_FEE)
+    max(trade_fee_rate * X, min_trade_fee)   (the settings are in settings.py)
 The buy fee is paid from the cash being invested (you buy fewer stocks).
 Cashing out at time t means selling everything at t, so it pays a sell fee too.
 
@@ -31,18 +31,14 @@ All amounts are nominal shekels (not adjusted for inflation).
 
 import matplotlib.pyplot as plt
 
+from rules import growth_between, per_year_list, sell_together, stocks_bought_with, tax_on_sale, trade_fee
+from settings import Settings
+
 # ============== SHARED SETTINGS (the same for every investor) ==============
-INFLATION = 1.03                    # yearly inflation factor, or a list per year from today (YEARS values)
-TAX_RATE = 0.25                     # tax on the real gain
+SETTINGS = Settings()               # inflation, tax rate, refund interest, broker fees: see settings.py (gui.py may
+#                                     replace it). The persons use SETTINGS.inflation for the past K years too
+#                                     (its first value if it is a list), not the monthly CPI.
 REFUND_DELAY_MONTHS = 6             # how long Persons 4 and 5 wait for their refund
-REFUND_INTEREST = 1.04              # tax authority simple interest: after K years the refund grows by (1 + 0.04*K)
-MONTHLY_FEE = 15                    # broker fee in shekels, paid from outside the account at the end of every month since t = 0
-TRADE_FEE_RATE = 0.0008             # fee on every buy or sale: 0.08% of the stocks' value ...
-MIN_TRADE_FEE = 4.65                # ... but at least this many shekels per trade
-FREE_MONTHS = 24                    # portfolio mode only: months with no monthly fee after opening the account
-# Note: the inflation of the past K years is needed for the tax (the real gain
-#       is measured from t = -K). It uses INFLATION, or the first value of the
-#       list if INFLATION is a list.
 
 # ======= INVESTOR SETTINGS (asked when the program runs; these are the defaults) =======
 PERSONS = [1, 2, 3, 4, 5]           # which persons to simulate, e.g. [2, 3]
@@ -59,83 +55,7 @@ FIRST_SALE = 1  # the first time anyone sells
 REFUND_TIME = FIRST_SALE + REFUND_DELAY_MONTHS / 12
 
 
-def per_year_list(value, years):
-    """
-    Turn a setting into a list with one value per year.
-
-    Args:
-        value (float or list[float]): a single yearly factor (used for every
-            year), or a list with one factor per year.
-        years (int): how many years the list must cover.
-
-    Returns:
-        list[float]: one value per year (a list may be longer than `years`).
-
-    Raises:
-        ValueError: if `value` is a list with fewer than `years` values.
-    """
-    if isinstance(value, (int, float)):
-        return [value] * years
-    if len(value) < years:
-        raise ValueError(f"The list {value} has fewer values than YEARS={years}")
-    return list(value)
-
-
-def growth_between(factors, t_start, t_end):
-    """
-    Total growth between two times. A partial year gets the matching part of
-    that year's growth, e.g. half a year of 1.8 is 1.8 ** 0.5.
-
-    Args:
-        factors (list[float]): yearly factors (yields or inflation);
-            factors[k] is the growth during year k+1 from today.
-        t_start (float): start time, in years from today (>= 0).
-        t_end (float): end time, in years from today (>= t_start).
-
-    Returns:
-        float: the total growth factor from t_start to t_end (1.0 if they are equal).
-    """
-    total = 1.0
-    for year in range(len(factors)):
-        overlap = min(t_end, year + 1) - max(t_start, year)
-        if overlap > 0:
-            total *= factors[year] ** overlap
-    return total
-
-
 # ---------------------------- trade fees ----------------------------
-
-def trade_fee(stock_value):
-    """
-    Fee for buying or selling stocks in one trade: max(TRADE_FEE_RATE * stock_value, MIN_TRADE_FEE).
-
-    Args:
-        stock_value (float): shekel value of the stocks bought or sold.
-
-    Returns:
-        float: the fee in shekels (0 if stock_value <= 0, since there is no trade).
-    """
-    if stock_value <= 0:
-        return 0  # no trade, no fee
-    return max(TRADE_FEE_RATE * stock_value, MIN_TRADE_FEE)
-
-
-def stocks_bought_with(cash):
-    """
-    How many shekels of stocks you get when you invest `cash` and the buy fee is paid from it, so that stocks +
-    trade_fee(stocks) = cash.
-
-    Args:
-        cash (float): shekels available for the purchase, buy fee included.
-
-    Returns:
-        float: shekel value of the stocks bought (0 if the cash doesn't even cover the minimum fee).
-    """
-    stocks = cash / (1 + TRADE_FEE_RATE)  # if the fee is the 0.08%
-    if TRADE_FEE_RATE * stocks >= MIN_TRADE_FEE:
-        return stocks
-    return max(cash - MIN_TRADE_FEE, 0)   # otherwise the fee is the minimum
-
 
 # ---------------------------- holdings ----------------------------
 # A holding is (value, cost, inflation_since_bought) at the moment of sale:
@@ -179,49 +99,8 @@ def bought_holding(cash, bought_at, t, yields, inflation):
         tuple[float, float, float]: the holding (value, cost, inflation_since_bought):
             value of the stocks at time t, `cash` as the cost, and the inflation from bought_at to t.
     """
-    value = stocks_bought_with(cash) * growth_between(yields, bought_at, t)
+    value = stocks_bought_with(cash, SETTINGS) * growth_between(yields, bought_at, t)
     return value, cash, growth_between(inflation, bought_at, t)
-
-
-def tax_on_sale(value, sell_fee, cost, inflation_since_bought):
-    """
-    Capital-gains tax on selling one holding (real gain only, fees deducted):
-    TAX_RATE * max(value - sell_fee - cost * inflation_since_bought, 0).
-
-    Args:
-        value (float): shekel value of the stocks sold.
-        sell_fee (float): the part of the sell fee paid on these stocks.
-        cost (float): shekels paid for the stocks, buy fee included.
-        inflation_since_bought (float): inflation factor from the purchase to the sale.
-
-    Returns:
-        float: the tax in shekels (0 if there is no real gain).
-    """
-    real_gain = value - sell_fee - cost * inflation_since_bought
-    return TAX_RATE * max(real_gain, 0)
-
-
-def sell_together(holdings):
-    """
-    Sell several holdings of the stock in one trade, and pay the tax. One trade fee for the total, split between the
-    holdings in proportion to their value. Each holding is taxed separately.
-
-    Args:
-        holdings (list[tuple[float, float, float]]): the holdings to sell, each (value, cost, inflation_since_bought) at
-            the time of the sale.
-
-    Returns:
-        float: shekels left after the sell fee and the tax (0 if there is nothing to sell).
-    """
-    total_value = sum(value for value, cost, inflation_since_bought in holdings)
-    if total_value <= 0:
-        return 0
-    fee = trade_fee(total_value)
-    cash = 0
-    for value, cost, inflation_since_bought in holdings:
-        fee_part = fee * value / total_value
-        cash += value - fee_part - tax_on_sale(value, fee_part, cost, inflation_since_bought)
-    return cash
 
 
 # ---------------------- the t = 1 sale and the refund ----------------------
@@ -238,7 +117,7 @@ def first_sale_full_tax(yields, inflation):
         float: the full tax in shekels (the sell fee is deducted from the gain).
     """
     value, cost, inflation_since_bought = original_holding(1, FIRST_SALE, yields, inflation)
-    return tax_on_sale(value, trade_fee(value), cost, inflation_since_bought)
+    return tax_on_sale(value, trade_fee(value, SETTINGS), cost, inflation_since_bought, SETTINGS)
 
 
 def first_sale_tax_discount(yields, inflation):
@@ -267,9 +146,9 @@ def refund_paid(refund, t, inflation):
         inflation (list[float]): yearly inflation factors from today.
 
     Returns:
-        float: shekels paid, refund * inflation_since_t1 * (1 + (REFUND_INTEREST - 1) * years_waited).
+        float: shekels paid, refund * inflation_since_t1 * (1 + (SETTINGS.refund_interest - 1) * years_waited).
     """
-    interest_rate = REFUND_INTEREST - 1
+    interest_rate = SETTINGS.refund_interest - 1
     waited = t - FIRST_SALE
     return refund * growth_between(inflation, FIRST_SALE, t) * (1 + interest_rate * waited)
 
@@ -294,11 +173,11 @@ def person1(t, yields, inflation):
     """
     if t < FIRST_SALE:
         return person2(t, yields, inflation)
-    cash = sell_together([original_holding(1, FIRST_SALE, yields, inflation)])  # first sale at t = 1
+    cash = sell_together([original_holding(1, FIRST_SALE, yields, inflation)], SETTINGS)  # first sale at t = 1
     last_sale = FIRST_SALE
     while last_sale < t:  # reinvest, then sell and pay the tax at t = 2, 3, ... (or cash out at t)
         next_sale = min(last_sale + 1, t)
-        cash = sell_together([bought_holding(cash, last_sale, next_sale, yields, inflation)])
+        cash = sell_together([bought_holding(cash, last_sale, next_sale, yields, inflation)], SETTINGS)
         last_sale = next_sale
     return cash
 
@@ -315,7 +194,7 @@ def person2(t, yields, inflation):
     Returns:
         float: shekels he has at time t if he cashes out, after tax and the sell fee.
     """
-    return sell_together([original_holding(1, t, yields, inflation)])
+    return sell_together([original_holding(1, t, yields, inflation)], SETTINGS)
 
 
 def person3(t, yields, inflation):
@@ -334,12 +213,12 @@ def person3(t, yields, inflation):
         return person2(t, yields, inflation)
     # t = 1: sell everything, pay the sell fee and the tax minus the tax break
     value, cost, inflation_since_bought = original_holding(1, FIRST_SALE, yields, inflation)
-    sell_fee = trade_fee(value)
+    sell_fee = trade_fee(value, SETTINGS)
     tax_paid = first_sale_full_tax(yields, inflation) - first_sale_tax_discount(yields, inflation)
     cash = value - sell_fee - tax_paid
     if t == FIRST_SALE:
         return cash
-    return sell_together([bought_holding(cash, FIRST_SALE, t, yields, inflation)])  # reinvested at t = 1
+    return sell_together([bought_holding(cash, FIRST_SALE, t, yields, inflation)], SETTINGS)  # reinvested at t = 1
 
 
 def person4(t, yields, inflation):
@@ -359,7 +238,7 @@ def person4(t, yields, inflation):
     if t < FIRST_SALE:
         return person2(t, yields, inflation)
     # t = 1: sell everything, pay the sell fee and the FULL tax, reinvest what is left
-    reinvested = sell_together([original_holding(1, FIRST_SALE, yields, inflation)])
+    reinvested = sell_together([original_holding(1, FIRST_SALE, yields, inflation)], SETTINGS)
     refund = first_sale_tax_discount(yields, inflation)  # the tax the break gives back
     return cash_out_with_refund(reinvested, [], refund, t, yields, inflation)
 
@@ -386,7 +265,7 @@ def person5(t, yields, inflation):
 
     # Sold part: pays the sell fee and exactly `refund` in tax, the rest is reinvested
     sold_value = original_holding(share_sold, FIRST_SALE, yields, inflation)[0]
-    reinvested = sold_value - trade_fee(sold_value) - refund
+    reinvested = sold_value - trade_fee(sold_value, SETTINGS) - refund
 
     # Unsold part: keeps its original cost and inflation clock (from t = -K)
     unsold = original_holding(1 - share_sold, t, yields, inflation)
@@ -397,7 +276,7 @@ def person5_share_sold(refund, yields, inflation):
     """
     Share of the original investment Person 5 sells at t = 1, so that the tax on it is exactly `refund`. Selling share
     s, with V = value, C = cost and I = inflation since bought:
-        tax(s) = TAX_RATE * (s*V - trade_fee(s*V) - s*C*I)
+        tax(s) = SETTINGS.tax_rate * (s*V - trade_fee(s*V, SETTINGS) - s*C*I)
     The fee is either the 0.08% or the minimum, so we try the 0.08% first.
 
     Args:
@@ -414,12 +293,12 @@ def person5_share_sold(refund, yields, inflation):
     if refund >= full_tax:
         return 1
     value, cost, inflation_since_bought = original_holding(1, FIRST_SALE, yields, inflation)
-    # Fee = 0.08%:  tax(s) = TAX_RATE * s * (V*(1 - rate) - C*I)
-    share = refund / (TAX_RATE * (value * (1 - TRADE_FEE_RATE) - cost * inflation_since_bought))
-    if TRADE_FEE_RATE * share * value >= MIN_TRADE_FEE:
+    # Fee = 0.08%:  tax(s) = SETTINGS.tax_rate * s * (V*(1 - rate) - C*I)
+    share = refund / (SETTINGS.tax_rate * (value * (1 - SETTINGS.trade_fee_rate) - cost * inflation_since_bought))
+    if SETTINGS.trade_fee_rate * share * value >= SETTINGS.min_trade_fee:
         return share
-    # Fee = the minimum:  tax(s) = TAX_RATE * (s*(V - C*I) - MIN_TRADE_FEE)
-    share = (refund / TAX_RATE + MIN_TRADE_FEE) / (value - cost * inflation_since_bought)
+    # Fee = the minimum:  tax(s) = SETTINGS.tax_rate * (s*(V - C*I) - SETTINGS.min_trade_fee)
+    share = (refund / SETTINGS.tax_rate + SETTINGS.min_trade_fee) / (value - cost * inflation_since_bought)
     return min(share, 1)
 
 
@@ -455,7 +334,7 @@ def cash_out_with_refund(reinvested, other_holdings, refund, t, yields, inflatio
         holdings.append(bought_holding(paid, REFUND_TIME, t, yields, inflation))
 
     if holdings:
-        cash += sell_together(holdings)
+        cash += sell_together(holdings, SETTINGS)
     return cash
 
 
@@ -464,7 +343,7 @@ PERSON_FUNCTIONS = {1: person1, 2: person2, 3: person3, 4: person4, 5: person5}
 
 def broker_fees(t):
     """
-    Total broker fees paid by time t: MONTHLY_FEE for every full month since
+    Total broker fees paid by time t: SETTINGS.monthly_fee for every full month since
     today. Paid from outside the account, so it doesn't change the investment
     or the tax.
 
@@ -472,10 +351,10 @@ def broker_fees(t):
         t (float): time in years from today (>= 0).
 
     Returns:
-        float: total fees in shekels (an int if MONTHLY_FEE is an int).
+        float: total fees in shekels (an int if SETTINGS.monthly_fee is an int).
     """
     months = int(t * 12 + 1e-9)  # the 1e-9 avoids rounding errors like 6.9999999 months
-    return MONTHLY_FEE * months
+    return SETTINGS.monthly_fee * months
 
 
 def money_at(p, t, yields, inflation):
@@ -566,79 +445,6 @@ def draw_chart(ax, curves, times):
 # Each parse function takes the text the user typed and returns the value,
 # or raises ValueError with a short message that can be shown to the user.
 
-def parse_number(text, whole=False, minimum=None, maximum=None):
-    """
-    Read one number from the text the user typed.
-
-    Args:
-        text (str): what the user typed.
-        whole (bool): True if the answer must be a whole number (int).
-        minimum (float or None): the smallest allowed value, or None for no limit.
-        maximum (float or None): the largest allowed value, or None for no limit.
-
-    Returns:
-        int or float: the number.
-
-    Raises:
-        ValueError: with a message for the user, if the text is empty or not a valid number.
-    """
-    text = text.strip()
-    if text == "":
-        raise ValueError("Please enter a value.")
-    try:
-        value = int(text) if whole else float(text)
-    except ValueError:
-        raise ValueError("Please enter a whole number." if whole else "Please enter a number.")
-    if minimum is not None and value < minimum:
-        raise ValueError(f"It must be at least {minimum}.")
-    if maximum is not None and value > maximum:
-        raise ValueError(f"It must be at most {maximum}.")
-    return value
-
-
-def parse_yield(text, years):
-    """
-    Read the yearly growth factor: one number for every year, or a list with
-    one number per year separated by commas (e.g. 1.09, 1.05, 1.12).
-
-    Args:
-        text (str): what the user typed.
-        years (int or None): how many years are simulated (a list needs at least
-            this many values), or None to skip the length check.
-
-    Returns:
-        float or list[float]: one growth factor, or a list with one per year.
-
-    Raises:
-        ValueError: with a message for the user, if the text is not valid.
-    """
-    text = text.strip()
-    if text == "":
-        raise ValueError("Please enter a value.")
-    try:
-        values = [float(part) for part in text.split(",")]
-    except ValueError:
-        raise ValueError("Please enter numbers only, separated by commas.")
-    if any(value <= 0 for value in values):
-        raise ValueError("A growth factor must be above 0 (1.0 means no growth).")
-    if len(values) == 1:
-        return values[0]
-    if years is not None and len(values) < years:
-        raise ValueError(f"Please enter {years} values, one per year (you entered {len(values)}).")
-    return values
-
-
-def max_years():
-    """
-    The largest number of years that can be simulated.
-
-    Returns:
-        int or None: the length of INFLATION if it is a list (one value per
-            year), or None if there is no limit.
-    """
-    return None if isinstance(INFLATION, (int, float)) else len(INFLATION)
-
-
 def set_investor_settings(persons, initial_investment, value_today, years_before_today, years, yield_, tax_break):
     """
     Replace the investor settings at the top of the file with new (already valid) values.
@@ -680,7 +486,7 @@ def compute_results():
             curves (dict[int, list[float]]): curves[p] is person p's cash-out value at each time in `times`.
     """
     yields = per_year_list(YIELD, YEARS)
-    inflation = per_year_list(INFLATION, YEARS)
+    inflation = per_year_list(SETTINGS.inflation, YEARS)
 
     # Table: one value per full year from today (t = 1 ... YEARS)
     results = {p: {year: money_at(p, year, yields, inflation) for year in range(1, YEARS + 1)}

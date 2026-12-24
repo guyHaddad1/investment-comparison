@@ -24,7 +24,6 @@ Comparison 1: an inflation deposit.
 
 import math
 
-import investment_comparison as ic
 import portfolio as pf
 
 
@@ -43,7 +42,7 @@ def shekels(value):
 
 # ---------------------------- suggestion 1: use this year's tax break ----------------------------
 
-def tax_on_selling(lots, shares, price, inflation):
+def tax_on_selling(lots, shares, price, rules):
     """
     What happens if `shares` shares of one stock are sold today in one trade (FIFO, the trade fee paid).
 
@@ -51,7 +50,7 @@ def tax_on_selling(lots, shares, price, inflation):
         lots (list[pf.Lot]): the lots of this stock, oldest first (not changed).
         shares (float): how many shares to sell (not more than are held).
         price (float): today's price per share (agorot).
-        inflation (list[float]): yearly inflation factors from today.
+        rules (Rules): the model rules (settings, today's date).
 
     Returns:
         tuple[float, float, float]: (tax, sell fee, value of the shares sold).
@@ -59,13 +58,13 @@ def tax_on_selling(lots, shares, price, inflation):
     copies = [pf.Lot(lot.stock, lot.shares, lot.cost, lot.t) for lot in lots]
     sold = pf.take_fifo(copies, lots[0].stock, shares)
     value = pf.shares_value(shares, price)
-    fee = ic.trade_fee(value)
-    parts = [(pf.shares_value(part.shares, price), part.cost, pf.inflation_between(part.t, 0, inflation)) for part in sold]
-    cash, tax = pf.sell_lot_parts(parts, fee)
+    fee = rules.trade_fee(value)
+    parts = [(pf.shares_value(part.shares, price), part.cost, rules.inflation_between(part.t, 0)) for part in sold]
+    cash, tax = pf.sell_lot_parts(parts, fee, rules)
     return tax, fee, value
 
 
-def shares_to_sell_for_tax(lots, price, tax_needed, inflation):
+def shares_to_sell_for_tax(lots, price, tax_needed, rules):
     """
     The smallest number of shares of one stock that, sold today, pays at least `tax_needed` in tax. The tax only
     grows as more shares are sold, so we halve the range [0, all shares] until it is exact enough.
@@ -74,19 +73,19 @@ def shares_to_sell_for_tax(lots, price, tax_needed, inflation):
         lots (list[pf.Lot]): the lots of this stock, oldest first.
         price (float): today's price per share (agorot).
         tax_needed (float): the tax the sale should pay (> 0).
-        inflation (list[float]): yearly inflation factors from today.
+        rules (Rules): the model rules (settings, today's date).
 
     Returns:
         tuple[float, float] or None: (exact shares, shares rounded up to a whole share), or None if selling all the
             shares pays less than `tax_needed`.
     """
     held = sum(lot.shares for lot in lots)
-    if tax_on_selling(lots, held, price, inflation)[0] < tax_needed - 1e-9:
+    if tax_on_selling(lots, held, price, rules)[0] < tax_needed - 1e-9:
         return None
     low, high = 0.0, held
     for _ in range(60):
         middle = (low + high) / 2
-        if tax_on_selling(lots, middle, price, inflation)[0] >= tax_needed:
+        if tax_on_selling(lots, middle, price, rules)[0] >= tax_needed:
             high = middle
         else:
             low = middle
@@ -94,7 +93,7 @@ def shares_to_sell_for_tax(lots, price, tax_needed, inflation):
     return high, whole
 
 
-def tax_break_suggestions(state, tax_breaks, prices_today, today, inflation):
+def tax_break_suggestions(state, tax_breaks, prices_today, rules):
     """
     Suggest how much of each stock to sell today to use this year's tax break.
 
@@ -102,13 +101,12 @@ def tax_break_suggestions(state, tax_breaks, prices_today, today, inflation):
         state (pf.State): the account today.
         tax_breaks (list[pf.TaxBreak]): the tax breaks the user entered.
         prices_today (dict[str, float]): today's price per share of every stock held (agorot).
-        today (date): today's date (only the break for today's year can still be used).
-        inflation (list[float]): yearly inflation factors from today.
+        rules (Rules): the model rules (settings, today's date: only the break for today's year can still be used).
 
     Returns:
         list[str]: lines to show the user.
     """
-    year = today.year
+    year = rules.today.year
     this_year = [tax_break for tax_break in tax_breaks if tax_break.year == year]
     if not this_year:
         return [f"No tax break for {year} (add one in tab 2 to get a suggestion)."]
@@ -121,23 +119,23 @@ def tax_break_suggestions(state, tax_breaks, prices_today, today, inflation):
 
     lines = [f"To use your {year} tax break of {shekels(tax_break)} (tax paid on sales this year: {shekels(paid)}), "
              f"sell today shares that pay {shekels(needed)} more tax (a real gain of about "
-             f"{shekels(needed / ic.TAX_RATE)}). One of:"]
+             f"{shekels(needed / rules.settings.tax_rate)}). One of:"]
     stocks = pf.stocks_held(state)
     if not stocks:
         return lines + ["You hold no stocks to sell."]
     for stock in stocks:
         lots = [lot for lot in state.lots if lot.stock == stock]
         price = prices_today[stock]
-        answer = shares_to_sell_for_tax(lots, price, needed, inflation)
+        answer = shares_to_sell_for_tax(lots, price, needed, rules)
         if answer is None:
-            all_tax = tax_on_selling(lots, sum(lot.shares for lot in lots), price, inflation)[0]
+            all_tax = tax_on_selling(lots, sum(lot.shares for lot in lots), price, rules)[0]
             if all_tax <= 0.005:
                 lines.append(f"{stock}: no real gain to sell.")
             else:
                 lines.append(f"{stock}: selling all of it pays only {shekels(all_tax)} of the {shekels(needed)}.")
             continue
         exact, whole = answer
-        tax, fee, value = tax_on_selling(lots, whole, price, inflation)
+        tax, fee, value = tax_on_selling(lots, whole, price, rules)
         text = (f"{stock}: sell {whole:g} shares (exactly {exact:.2f}) for {shekels(value)}. "
                 f"Sell fee {shekels(fee)}, tax {shekels(tax)}")
         extra = tax - needed
@@ -147,7 +145,7 @@ def tax_break_suggestions(state, tax_breaks, prices_today, today, inflation):
     return lines
 
 
-def inflation_deposit(rows, times, today, inflation):
+def inflation_deposit(rows, times, rules):
     """
     The inflation deposit at each time: every deposit grows with inflation from its date, and every withdrawal is
     taken out on its date (and also "grows" with inflation, since that money is no longer in the deposit).
@@ -155,19 +153,19 @@ def inflation_deposit(rows, times, today, inflation):
     Args:
         rows (list): Buy, Sell, Deposit and Withdraw rows (only Deposit and Withdraw count).
         times (list[float]): times in years from today.
-        today (date): today's date.
-        inflation (list[float]): yearly inflation factors from today.
+        rules (Rules): the model rules (settings, today's date).
 
     Returns:
         list[float]: the deposit's value at each time.
     """
+    today = rules.today
     flows = []  # (time, + amount for a deposit / - amount for a withdraw)
     for row in rows:
         if isinstance(row, pf.Deposit):
             flows.append((pf.years_from_today(row.date, today), row.amount))
         elif isinstance(row, pf.Withdraw):
             flows.append((pf.years_from_today(row.date, today), -row.amount))
-    return [sum(amount * pf.inflation_between(t_flow, t, inflation) for t_flow, amount in flows if t_flow <= t)
+    return [sum(amount * rules.inflation_between(t_flow, t) for t_flow, amount in flows if t_flow <= t)
             for t in times]
 
 
@@ -198,7 +196,7 @@ def yearly_return(flows):
     return (low + high) / 2
 
 
-def describe_return(flows, inflation):
+def describe_return(flows, rules):
     """
     The return as a short text: the yearly return if the flows span a year or more (from the first flow to the last:
     today if still held, the last sale if sold), else the plain return over that period; with the return above (or
@@ -206,7 +204,7 @@ def describe_return(flows, inflation):
 
     Args:
         flows (list[tuple[float, float]]): (time in years from today, amount), as in `yearly_return`.
-        inflation (pf.Inflation or list[float]): the inflation (the real inflation of the period is used).
+        rules (Rules): the model rules (the real inflation of the period is used).
 
     Returns:
         str: e.g. "12.3% a year (+9.0% above inflation)", "+5.0% in 3 months (+4.3% above inflation)" or "n/a".
@@ -216,7 +214,7 @@ def describe_return(flows, inflation):
         return "n/a"
     t_first, t_last = min(t for t, amount in flows), max(t for t, amount in flows)
     years = t_last - t_first
-    period_inflation = pf.inflation_between(t_first, t_last, inflation)
+    period_inflation = rules.inflation_between(t_first, t_last)
     if years < 1:
         result = sum(amount for t, amount in flows if amount > 0) / money_in - 1
         real = (1 + result) / period_inflation - 1
@@ -255,7 +253,7 @@ def portfolio_flows(rows, today, cash, stock_rows, total_today):
     return flows + [(0.0, before_tax)], flows + [(0.0, total_today)]
 
 
-def stock_flows(stock, state, rows, today, stock_rows):
+def stock_flows(stock, state, rows, rules, stock_rows):
     """
     The flows of one stock: every buy in (price and buy fee), every sale out (after the sell fee, and after its tax
     for the after-tax flows), and the value today if it is still held.
@@ -264,17 +262,18 @@ def stock_flows(stock, state, rows, today, stock_rows):
         stock (str): the stock ID.
         state (pf.State): the account today (with its sales).
         rows (list): Buy, Sell, Deposit and Withdraw rows.
-        today (date): today's date.
+        rules (Rules): the model rules (settings, today's date).
         stock_rows (list[dict]): one dict per stock held (from pf.summary_today).
 
     Returns:
         tuple[list, list]: the flows before tax (today's value at market price) and after tax.
     """
+    today = rules.today
     flows = []
     for row in rows:
         if isinstance(row, pf.Buy) and row.stock == stock and row.date <= today:
             value = pf.shares_value(row.shares, row.price)
-            fee = ic.trade_fee(value) if row.fee_paid else 0
+            fee = rules.trade_fee(value) if row.fee_paid else 0
             flows.append((pf.years_from_today(row.date, today), -(value + fee)))
     before, after = list(flows), list(flows)
     for sale_stock, t, value, fee, tax in state.sales:
@@ -288,7 +287,7 @@ def stock_flows(stock, state, rows, today, stock_rows):
     return before, after
 
 
-def return_rows(state, rows, prices_today, today, inflation):
+def return_rows(state, rows, prices_today, rules):
     """
     The yearly return table: the whole portfolio first, then every stock ever bought (in the order first bought).
 
@@ -296,17 +295,17 @@ def return_rows(state, rows, prices_today, today, inflation):
         state (pf.State): the account today.
         rows (list): Buy, Sell, Deposit and Withdraw rows.
         prices_today (dict[str, float]): today's price per share of every stock held (agorot).
-        today (date): today's date.
-        inflation (list[float]): yearly inflation factors from today.
+        rules (Rules): the model rules (settings, today's date).
 
     Returns:
         list[tuple[str, str, str, str]]: (name, since (date of the first flow), before tax, after tax).
     """
-    stock_rows, total_today = pf.summary_today(state, prices_today, inflation)
+    today = rules.today
+    stock_rows, total_today = pf.summary_today(state, prices_today, rules)
 
     def table_row(name, before, after):
         since = pf.time_to_date(min(t for t, amount in before), today) if len(before) > 1 else ""
-        return name, str(since), describe_return(before, inflation), describe_return(after, inflation)
+        return name, str(since), describe_return(before, rules), describe_return(after, rules)
 
     table = [table_row("All", *portfolio_flows(rows, today, state.cash, stock_rows, total_today))]
     stocks = []
@@ -314,5 +313,5 @@ def return_rows(state, rows, prices_today, today, inflation):
         if isinstance(row, pf.Buy) and row.date <= today and row.stock not in stocks:
             stocks.append(row.stock)
     for stock in stocks:
-        table.append(table_row(stock, *stock_flows(stock, state, rows, today, stock_rows)))
+        table.append(table_row(stock, *stock_flows(stock, state, rows, rules, stock_rows)))
     return table

@@ -9,7 +9,7 @@ The main questions:
 - How much is a one-time tax break worth, and does the way it's used (immediate discount, delayed refund, partial sale) change the outcome?
 - How do inflation-indexed taxation, refund delays, refund interest and an earlier purchase date change the ranking?
 
-The model is `investment_comparison.py`, a deliberately simple Python script. It prints a table and shows a matplotlib chart. `gui.py` is a simple window to enter the investor's details and see the results. `portfolio.py` and `portfolio_gui.py` are a second mode for a real investor's own history (see "Portfolio mode"), and `analysis.py` adds suggestions on top of it (see "Analysis and suggestions").
+The model is `investment_comparison.py`, a deliberately simple Python script. It prints a table and shows a matplotlib chart. `gui.py` is a simple window to enter the investor's details and see the results. `portfolio.py` and `portfolio_gui.py` are a second mode for a real investor's own history (see "Portfolio mode"), and `analysis.py` adds suggestions on top of it (see "Analysis and suggestions"). The rules both modes share (trade fee, tax on a sale, growth, input checks) are in `rules.py`, and the model settings (inflation, tax rate, fees, the CPI table) are a `Settings` value from `settings.py` (see "Settings and user input").
 
 ---
 
@@ -31,7 +31,7 @@ Tax is charged only on the gain **above inflation**, measured from the purchase 
 
 ```
 taxable_gain = value_at_sale - sell_fee - cost * inflation_over_holding_period
-tax          = TAX_RATE * max(taxable_gain, 0)
+tax          = tax_rate * max(taxable_gain, 0)
 ```
 
 - `cost` is the cash paid for the stocks, **buy fee included**, so trade fees on both sides reduce the taxable gain (see "Trade fees").
@@ -39,7 +39,7 @@ tax          = TAX_RATE * max(taxable_gain, 0)
 - `inflation_over_holding_period` is cumulative, e.g. 1.1^n after n years at 10% a year.
 - Inflation adjusts the **cost** of the investment, not the gain.
 - If the investment grows less than inflation, the tax is 0. Losses can't be used to offset other gains.
-- For the original investment (bought at `t = -K`), the holding period starts at `-K`. That's why **past inflation is needed even though past yields are not**. Past inflation uses `INFLATION`, or `INFLATION[0]` if it's a list.
+- For the original investment (bought at `t = -K`), the holding period starts at `-K`. That's why **past inflation is needed even though past yields are not**. Past inflation uses `SETTINGS.inflation`, or its first value if it's a list.
 - All amounts are **nominal shekels**. Nothing is converted to today's buying power.
 
 ### Partial years
@@ -61,8 +61,8 @@ When part of a holding is sold, each shekel sold carries the **same proportion o
 
 ## Broker fee
 
-- `MONTHLY_FEE` (default 15) is a broker fee in shekels, charged **once per person** at the end of every month since `t = 0`. It's a fixed nominal amount, not adjusted for inflation.
-- It's paid **from outside the account** (for the persons; portfolio mode takes it from the cash account, see "Portfolio mode"): it doesn't reduce the invested money or change the tax. At time t each person's cash-out value goes down by `MONTHLY_FEE * full_months_since_today` (`broker_fees(t)`).
+- `monthly_fee` (default 15) is a broker fee in shekels, charged **once per person** at the end of every month since `t = 0`. It's a fixed nominal amount, not adjusted for inflation.
+- It's paid **from outside the account** (for the persons; portfolio mode takes it from the cash account, see "Portfolio mode"): it doesn't reduce the invested money or change the tax. At time t each person's cash-out value goes down by `monthly_fee * full_months_since_today` (`broker_fees(t)`).
 - Because every person pays the same amount, it shifts every person equally and doesn't change the gaps or the ranking.
 - It's applied in `money_at(p, t, ...)`, which `main` uses for both the table and the chart. The `personN` functions themselves don't include the fee.
 
@@ -70,7 +70,7 @@ When part of a holding is sold, each shekel sold carries the **same proportion o
 
 ## Trade fees (buy and sell)
 
-- Every buy and every sale of stocks worth X costs `trade_fee(X) = max(TRADE_FEE_RATE * X, MIN_TRADE_FEE)` (defaults 0.08% and ₪4.65). Same rule for buying and selling. The minimum applies to trades below ₪5,812.50.
+- Every buy and every sale of stocks worth X costs `trade_fee(X) = max(trade_fee_rate * X, min_trade_fee)` (defaults 0.08% and ₪4.65). Same rule for buying and selling. The minimum applies to trades below ₪5,812.50.
 - **Sell fee:** paid from the sale proceeds. Each sale: value V → pay `trade_fee(V)` → pay the tax → cash left.
 - **Buy fee:** paid from the cash being invested, so you buy fewer stocks: cash M buys stocks worth X where `X + trade_fee(X) = M` (`stocks_bought_with`).
 - **Tax:** both fees are deductible. The sell fee is subtracted from the sale value and the buy fee is part of the cost (so it's inflation-adjusted too).
@@ -79,7 +79,7 @@ When part of a holding is sold, each shekel sold carries the **same proportion o
 - **One trade per date:** selling several holdings at the same time (e.g. Person 5's unsold part + reinvested part + reinvested refund) is **one trade**. One fee on the total, split between the holdings in proportion to their value (`sell_together`). Exception: Person 5's partial sale at `t = 1` is its own trade.
 - **Cashing out exactly on a sale date:** the person keeps the cash from that sale and doesn't buy and sell again (e.g. Person 1 at `t = 2`, Persons 3–5 at `t = 1`, Persons 4–5 exactly when the refund arrives).
 - **Pending refund:** before it arrives it's cash, so there's no sell fee on it. When it arrives, the reinvestment pays a buy fee.
-- With `TRADE_FEE_RATE = 0` and `MIN_TRADE_FEE = 0`, the model is exactly the one without trade fees.
+- With `trade_fee_rate = 0` and `min_trade_fee = 0`, the model is exactly the one without trade fees.
 
 ---
 
@@ -103,8 +103,8 @@ Each person is a function `personN(t, yields, inflation)` that returns **the mon
 ### Person 4: tax break as a delayed refund
 - At `t = 1`, sells everything, pays the **full** tax and reinvests the rest.
 - The discount comes back as a **refund after `REFUND_DELAY_MONTHS`**. The tax authority adjusts it for inflation and adds **simple** interest:
-  `refund_paid = refund * inflation_over_wait * (1 + r * years_waited)`, where `r = REFUND_INTEREST - 1`.
-  Example: with `REFUND_INTEREST = 1.04`, after 2 years → `refund * 1.1^2 * (1 + 0.04*2)`.
+  `refund_paid = refund * inflation_over_wait * (1 + r * years_waited)`, where `r = refund_interest - 1`.
+  Example: with `refund_interest = 1.04`, after 2 years → `refund * 1.1^2 * (1 + 0.04*2)`.
 - When the refund arrives, it's reinvested as a separate holding with its own cost and inflation clock.
 - Before it arrives, the pending refund is counted at what it would be worth if paid at that moment.
 - The interest and inflation adjustment on the refund aren't taxed.
@@ -113,7 +113,7 @@ Each person is a function `personN(t, yields, inflation)` that returns **the mon
 ### Person 5: "smart" partial withdrawal
 - Like Person 4, but at `t = 1` he sells **only the share needed to use the whole tax break**: the share `s` whose tax (after its sell fee) is exactly the discount. 0 if `full_tax = 0`, 1 if the break covers the full tax.
   - Without trade fees this is `s = discount / full_tax`.
-  - With trade fees, because of the minimum, the fee isn't proportional to `s`. `person5_share_sold` solves `TAX_RATE * (s*V - trade_fee(s*V) - s*C*I) = discount` in two cases: first assuming the fee is the 0.08%, and if that trade would be under ₪5,812.50, assuming the fee is the minimum.
+  - With trade fees, because of the minimum, the fee isn't proportional to `s`. `person5_share_sold` solves `tax_rate * (s*V - trade_fee(s*V) - s*C*I) = discount` in two cases: first assuming the fee is the 0.08%, and if that trade would be under ₪5,812.50, assuming the fee is the minimum.
 - The tax on the sold share equals the discount, so all the tax he pays later comes back as the refund (with the same delay and interest as Person 4).
 - He reinvests `s * value - sell_fee - discount`, as a new holding from `t = 1`.
 - The **unsold share** keeps its original cost (`(1 - share_sold) * INITIAL_INVESTMENT`) and its inflation clock from `t = -K`. It's taxed only at the end, like Person 2.
@@ -124,8 +124,11 @@ Each person is a function `personN(t, yields, inflation)` that returns **the mon
 
 ## Settings and user input
 
-The settings at the top of the file are in two groups:
-- **Shared settings**, the same for every investor using the tool: `INFLATION`, `TAX_RATE`, `REFUND_DELAY_MONTHS`, `REFUND_INTEREST`, `MONTHLY_FEE`, `TRADE_FEE_RATE`, `MIN_TRADE_FEE`, and `FREE_MONTHS` (portfolio mode only: the default free months). They're only changed in the code.
+The settings are in two groups:
+- **Model settings**, the same for every investor using the tool: a frozen dataclass `Settings` in `settings.py` with `inflation` (1.03, or a list per year), `tax_rate` (0.25), `refund_interest` (1.04), `monthly_fee` (15), `trade_fee_rate` (0.0008), `min_trade_fee` (4.65) and `monthly_cpi` (the table from `israel_cpi.csv`). **The defaults live only there.** A changed copy is made with `dataclasses.replace(settings, ...)` or `Settings(tax_rate=0.3, ...)`; nothing changes a setting in place. `settings.py` also has `max_years(settings)`, `DEFAULT_FREE_MONTHS = 24` (portfolio mode), `load_monthly_cpi` and `ISRAEL_CPI`.
+  - The persons script uses one module value `SETTINGS = Settings()` (tests replace it), plus `REFUND_DELAY_MONTHS` (persons only).
+  - Portfolio mode passes a **`Rules`** object (`rules.py`) to every calculation instead: `Rules(settings, today, years)`, with `trade_fee`, `tax_on_sale`, `sell_together`, `inflation_between`, `refund_paid` and `monthly_fee`. The window keeps its own `self.settings` (the Settings dialog) and builds a `Rules` for each run.
+  - `rules.py` (no GUI): `per_year_list`, `growth_between`, `parse_number`, `parse_yield`, and `trade_fee(value, settings)`, `stocks_bought_with(cash, settings)`, `tax_on_sale(..., settings)`, `sell_together(holdings, settings)` (used by the persons and by `Rules`), and `DAYS_PER_YEAR`.
 - **Investor settings**, different for each investor: `PERSONS`, `INITIAL_INVESTMENT`, `VALUE_TODAY`, `YEARS_BEFORE_TODAY`, `YEARS`, `YIELD`, `TAX_BREAK`. The values in the code are **defaults**.
 
 ### Two ways to run
@@ -139,16 +142,16 @@ The settings at the top of the file are in two groups:
 - **Run, or Enter anywhere:** checks **every** field, not stopping at the first error.
   - If anything is wrong: each problem is shown in red under its field, and the status line says how many fields to fix. **Nothing the user typed is erased**, and the settings and old results stay as they were.
   - Only when everything is valid: `set_investor_settings(...)`, then `compute_results()`, then the table and chart on the right are redrawn.
-- **What is checked:** empty field, not a number, negative values, `YEARS` must be a whole number ≥ 1 (and ≤ the length of `INFLATION` if it's a list), a yield factor must be > 0, a yield list needs `YEARS` values (checked only when `YEARS` itself is valid), and at least one person must be ticked.
+- **What is checked:** empty field, not a number, negative values, `YEARS` must be a whole number ≥ 1 (and ≤ the length of `inflation` if it's a list), a yield factor must be > 0, a yield list needs `YEARS` values (checked only when `YEARS` itself is valid), and at least one person must be ticked.
 - **Right side, "Results":**
   - A table (rows are years, columns are persons, with the largest value in each row in bold, like `print_table`).
   - The monthly chart, embedded with matplotlib's `FigureCanvasTkAgg` and drawn by `draw_chart`, with matplotlib's toolbar (zoom, move, save).
   - Before the first run, the chart area shows a hint instead.
 - **Running again:** the window stays open, so the user can change values and run again.
 
-### Validation and settings functions (in `investment_comparison.py`, no GUI code)
-- `parse_number(text, whole, minimum, maximum)` and `parse_yield(text, years)` take the typed text and return the value, or raise `ValueError` with the message shown to the user.
-- `max_years()` gives the longest simulation allowed by a list `INFLATION`.
+### Validation and settings functions (no GUI code)
+- `rules.parse_number(text, whole, minimum, maximum)` and `rules.parse_yield(text, years)` take the typed text and return the value, or raise `ValueError` with the message shown to the user.
+- `settings.max_years(settings)` gives the longest simulation allowed by a list inflation.
 - `set_investor_settings(...)` replaces the module-level investor settings (`global`) and updates `K` with `YEARS_BEFORE_TODAY`.
 
 ---
@@ -162,20 +165,23 @@ The settings at the top of the file are in two groups:
 
 ## Code structure
 
+From `rules.py` (shared with portfolio mode; the persons pass `SETTINGS`):
 - `per_year_list`: turns a number into a list with one value per year, or checks a list's length.
 - `growth_between`: total growth over `[t_start, t_end]`, including partial years.
 - `trade_fee`, `stocks_bought_with`: the buy/sell fee, and how many stocks a given amount of cash buys after the buy fee.
+- `tax_on_sale(value, sell_fee, cost, inflation_since_bought, settings)`: the tax on one holding.
+- `sell_together(holdings, settings)`: sells holdings in one trade and returns the cash after the fee and tax.
+
+In `investment_comparison.py`:
 - A **holding** is a tuple `(value, cost, inflation_since_bought)` at the moment of sale:
   - `original_holding(share, t, ...)`: a **share** of the original investment bought at `t = -K` (uses `VALUE_TODAY`, `INITIAL_INVESTMENT` and past inflation).
   - `bought_holding(cash, bought_at, t, ...)`: stocks bought with `cash` at time `bought_at >= 0`.
-- `tax_on_sale(value, sell_fee, cost, inflation_since_bought)`: the tax on one holding.
-- `sell_together(holdings)`: sells holdings in one trade and returns the cash after the fee and tax.
 - `first_sale_full_tax`, `first_sale_tax_discount`: the full tax at `t = 1` and the discount actually used.
 - `REFUND_TIME` (constant, `FIRST_SALE + REFUND_DELAY_MONTHS / 12`), `refund_paid`: when the refund arrives, and how much is paid at time `t`.
 - `person1` ... `person5`, registered in `PERSON_FUNCTIONS`, plus `person5_share_sold` and `cash_out_with_refund` (Persons 4 and 5).
 - `broker_fees`, `money_at`: the monthly broker fee, subtracted from each person's cash-out value.
 - `print_table`, `plot`: the terminal output. `draw_chart(ax, curves, times)`: draws the chart on given axes (used by `plot` and the GUI).
-- `parse_number`, `parse_yield`, `max_years`, `set_investor_settings`: checking the user's input and setting it.
+- `set_investor_settings`: setting the user's input (checked with `rules.parse_*`).
 - `compute_results()`: runs the simulation with the current settings and returns `(results, times, curves)`.
 - `run_comparison()`: `compute_results()`, then `print_table`, then `plot`. `main` = `run_comparison()` with the defaults.
 - `gui.py`: `InvestmentApp` (`build_form`, `fill_defaults`, `read_form`, `on_run`, `build_results`, `show_table`, `show_chart`).
@@ -184,7 +190,7 @@ The settings at the top of the file are in two groups:
 
 ## Reference results (regression tests)
 
-The results below use `MONTHLY_FEE = 0` and **no trade fees** (`TRADE_FEE_RATE = 0`, `MIN_TRADE_FEE = 0`). With the monthly fee on, every value at year n is lower by exactly `12 * n * MONTHLY_FEE` (e.g. with fee 15, year 5 is 900 lower: P2 = 13,674).
+The results below use `monthly_fee = 0` and **no trade fees** (`trade_fee_rate = 0`, `min_trade_fee = 0`). With the monthly fee on, every value at year n is lower by exactly `12 * n * monthly_fee` (e.g. with fee 15, year 5 is 900 lower: P2 = 13,674).
 
 Defaults (K = 0, `VALUE_TODAY` = 1000, yield 1.8, inflation 1.1, tax 25%, break 175, 6-month delay, interest 1.04):
 
@@ -197,14 +203,14 @@ Defaults (K = 0, `VALUE_TODAY` = 1000, yield 1.8, inflation 1.1, tax 25%, break 
 | 5 | 11,331 | 14,574 | 14,831 | 14,553 | 14,553 |
 
 Other checks:
-- Defaults with `REFUND_INTEREST = 1.05` → P4 year 5 = 14,558.
+- Defaults with `refund_interest = 1.05` → P4 year 5 = 14,558.
 - `TAX_BREAK = 87.5` → year 5: P3 14,110, P4 13,971, P5 14,564 (P1, P2 unchanged).
 - `TAX_BREAK = 0` → P3 = P4 every year (both equal P1 at years 1 and 2), and P5 = P2.
 - `REFUND_DELAY_MONTHS = 0` → P4 = P3.
 - K = 3, `VALUE_TODAY = 5832` (= 1000 × 1.8³), break 175 → year 1: P1 = P2 = 8,239, P3 = P4 = P5 = 8,414; year 5: 57,451 / 83,186 / 69,327 / 69,049 / 83,164.
 - Same with `TAX_BREAK = 10**9` → year 5: 57,451 / 83,186 / 86,492 / 82,906 / 82,906.
 
-With trade fees on (0.08%, min ₪4.65; same defaults, `MONTHLY_FEE = 0`; at these amounts the ₪4.65 minimum applies to every trade):
+With trade fees on (0.08%, min ₪4.65; same defaults, `monthly_fee = 0`; at these amounts the ₪4.65 minimum applies to every trade):
 
 | Year | P1 | P2 | P3 | P4 | P5 |
 |---|---|---|---|---|---|
@@ -218,7 +224,7 @@ Hand checks: P2 year 1 = 1800 − 4.65 − 0.25 × (1800 − 4.65 − 1100) = 1,
 Person 5's share check: the tax on the part sold at `t = 1` must equal the discount exactly (in both fee cases).
 
 Closed-form checks (K = 0, constant yield Y and inflation Z, no trade fees):
-- Person 1 grows by `Y - TAX_RATE*(Y - Z)` per year: with Y = 1.8 and Z = 1.1 that's `1.625`, so he has `1000 * 1.625^n`.
+- Person 1 grows by `Y - tax_rate*(Y - Z)` per year: with Y = 1.8 and Z = 1.1 that's `1.625`, so he has `1000 * 1.625^n`.
 - Person 2 = `A - 0.25*(A - 1000*1.1^n)` where `A = 1000*1.8^n`.
 
 ---
@@ -228,30 +234,30 @@ Closed-form checks (K = 0, constant yield Y and inflation Z, no trade fees):
 A second, real-world mode: the investor enters **his own history** instead of comparing the 5 persons. The persons' code is unchanged; the portfolio window just doesn't use it. Run with `python portfolio_gui.py` (needs the `tkcalendar` package for the date pickers: `pip install tkcalendar`).
 
 ### What the user enters
-- **Trading account** (top of tab 1): the date the account was **opened** (set to the first row's date when the first row is added; the user can change it) and the number of **free months** (default `FREE_MONTHS = 24`, in the shared settings of `investment_comparison.py`).
+- **Trading account** (top of tab 1): the date the account was **opened** (set to the first row's date when the first row is added; the user can change it) and the number of **free months** (default `DEFAULT_FREE_MONTHS = 24`, in `settings.py`).
 - **Transactions** (calendar dates, picked from a drop-down calendar):
   - **Deposit / Withdraw**: an amount of cash put into / taken out of the cash account.
   - **Buy / Sell**: stock ID, number of shares, price per share **in agorot** (1/100 shekel, like the Tel Aviv Stock Exchange), and whether he paid the trade fee (ticked → `trade_fee(shares × price / 100)`, i.e. 0.08% with a ₪4.65 minimum; unticked → 0).
   - **Saved file format version:** every saved file has `"format_version"` (`pf.FILE_FORMAT_VERSION`, now 1: prices in agorot, other amounts in shekels, model settings in `settings["model"]`). A file without it (saved before versions existed) is read as version 1. When the meaning of a saved field changes: raise the version and add a function to `pf.FILE_UPGRADES` (`version -> data in version + 1`), so older files are upgraded on Open. A file from a newer version is refused with a clear message.
-  - **Share prices are the only amounts in agorot** (Buy/Sell prices, today's price in tab 3, and in the saved file); every other amount (deposits, costs, values, fees, tax, cash) is in shekels. `pf.shares_value(shares, price)` = `shares × price / AGOROT_PER_SHEKEL` (100) is the only place a price becomes shekels. Older files are not converted: their prices are read as agorot. (Most tests use the `simple_rules` fixture, which sets `AGOROT_PER_SHEKEL = 1` to keep their shekel numbers; `tests/test_prices_and_settings.py` checks the real rule.)
+  - **Share prices are the only amounts in agorot** (Buy/Sell prices, today's price in tab 3, and in the saved file); every other amount (deposits, costs, values, fees, tax, cash) is in shekels. `pf.shares_value(shares, price)` = `shares × price / AGOROT_PER_SHEKEL` (100) is the only place a price becomes shekels. Older files are not converted: their prices are read as agorot. (The tests type prices in agorot too.)
 - **Tax breaks**: year Y, amount X, and the date the refund arrived or will arrive (optional: no date = not received). One per year.
 - **Today and future**: today's price of every stock held, a yearly growth factor per stock (one number or one per year; the default is `YIELD`), and how many years to simulate.
 
 ### Model settings (the Settings... button)
 - The shared model settings usually stay as they are, so they are not in a tab: **Settings...** (next to Open / Save / Run) opens a dialog with inflation (one factor or one per year), tax rate (%), refund interest (% a year), monthly broker fee (₪), trade fee (%) and minimum trade fee (₪).
-- **OK** checks every field (red messages under the wrong ones) and applies them only if all are valid; **Cancel** keeps the old values; **Defaults** fills in the values from `investment_comparison.py`.
-- The values are put into the `investment_comparison` module (`ic.INFLATION`, ...), which every calculation already reads. The texts that mention them (the trade fee tick box, tab 2's explanation, tab 3's settings line) are updated, and a gray line under the buttons lists the settings that differ from the defaults. After a change the user presses Run again.
+- **OK** checks every field (red messages under the wrong ones) and applies them only if all are valid; **Cancel** keeps the old values; **Defaults** fills in the defaults (`Settings()`).
+- OK makes a new `Settings` (`apply_settings(texts, settings)` returns `(settings, problems)`; nothing global changes) and keeps it in `PortfolioApp.settings`; Run passes it in a `Rules`. The texts that mention them (the trade fee tick box, tab 2's explanation, tab 3's settings line) are updated, and a gray line under the buttons lists the settings that differ from the defaults. After a change the user presses Run again.
 - They are **saved with the portfolio file** (`settings["model"]`, as typed). Opening a file without them (an older file) uses the defaults; invalid ones in a file → the defaults and a red message.
 - An inflation list limits the years that can be simulated to its length (`ic.max_years()`).
-- The persons window (`gui.py`) doesn't have it. `FREE_MONTHS` is not in it (it is a field in tab 1).
-- Code: `MODEL_SETTINGS`, `DEFAULT_SETTINGS`, `setting_to_text`, `setting_from_text`, `apply_settings`, `changed_settings` (no GUI, tested directly) and `PortfolioApp.open_settings`, `show_setting_texts`, `settings_changed`.
+- The persons window (`gui.py`) doesn't have it. The free months are not in it (it is a field in tab 1).
+- Code: `MODEL_SETTINGS` (saved key, `Settings` field, label, kind), `setting_to_text`, `setting_from_text`, `settings_to_texts`, `apply_settings`, `changed_settings(settings)`, `cpi_text(settings)` (no GUI, tested directly) and `PortfolioApp.open_settings`, `show_setting_texts`, `settings_changed`.
 
 ### Past inflation: Israel's monthly CPI (`israel_cpi.csv`)
 - The past (before today) uses the real monthly CPI change from `israel_cpi.csv` (lines `YYYY-MM,change in %`, lines starting with `#` are comments; Central Bureau of Statistics figures rounded to 0.1%, from 2023-01). **Add a line every month** (published on the 15th of the next month).
 - A month's change is **spread evenly over its days**: using d of the month's D days gives `factor ** (d / D)`.
-- A month **not in the file** (before 2023, or after the last line, e.g. the current month) uses the Settings inflation (its first value if it is a list) per day: `INFLATION ** (days / 365.25)`, the old rule. **The future** is unchanged: the Settings inflation (one factor or a list per year).
+- A month **not in the file** (before 2023, or after the last line, e.g. the current month) uses the Settings inflation (its first value if it is a list) per day: `inflation ** (days / 365.25)`, the old rule. **The future** is unchanged: the Settings inflation (one factor or a list per year).
 - Everything that uses inflation goes through `inflation_between` (the tax on real gain, a negative cash balance, refunds, the inflation deposit), so all of it uses the CPI. "Above inflation" in the yearly return uses the real average inflation of the period.
-- Code (`portfolio.py`): `load_monthly_cpi`, `MONTHLY_CPI` (loaded at import; tests set it to `{}` for the old rule), `Inflation(future, today)` and `make_inflation(years, today)` (what is passed as `inflation`), `past_inflation`, `inflation_between` (a plain list still means the old rule). The Settings dialog shows which months the file covers.
+- Code: `settings.load_monthly_cpi` and `ISRAEL_CPI` (loaded at import; the default `Settings().monthly_cpi`; tests pass `monthly_cpi={}` for one flat inflation), `Rules.past_inflation` and `Rules.inflation_between` (`rules.py`). The Settings dialog shows which months the file covers.
 - Checks: 2023 compounds to 1.0304 and 2024 to 1.0324; April 2026 = 1.012, half of it = 1.012^0.5; November 2026 + December 1–23 (missing) = 0.998 × 1.03^(22/365.25); before 2023 = the old rule; a lot bought 2025-01-01 and sold 2026-01-01 is taxed with the 2025 CPI (1.0272); a debt over April 2026 grows 1.2%.
 - On the user's file: the inflation since April 2023 is 9.2% instead of 11.5% at a flat 3%, so the inflation deposit today is ₪131,205 (not ₪133,584), the tax if sold today is a bit higher (smaller inflation deduction) and the yearly return is 7.5% above inflation (after tax) instead of 7.1%.
 
@@ -259,12 +265,12 @@ A second, real-world mode: the investor enters **his own history** instead of co
 - **The cash account:** everything goes through it. A **deposit** adds to it. A **buy** is paid from it (price + buy fee), **even if that makes it negative**. A **sale** (after the sell fee and the tax) and a **refund** are added to it. A **withdraw** can't take more than the cash there.
 - **Monthly broker fee:** taken from the cash account on the **last day of every month**, from the month the account was opened, in the past and in the future. Buys and fees can make the balance **negative** (a withdraw can't); a negative balance grows with inflation (like a loan), positive cash earns nothing.
   - **Free months:** no fee on a month end before `opened_on + N months` (same day of the month, e.g. Jan 31 + 1 month = Feb 29). Example: opened 2024-01-10, N = 24 → Dec 31, 2025 is free, Jan 31, 2026 is the first fee.
-  - **Trade fees count toward it:** month K's fee = `max(MONTHLY_FEE − (buy fees + sell fees paid in month K), 0)`. Only fees actually paid ("fee paid" ticked) count. The fee is the last event of its day, so all the month's trades are counted.
+  - **Trade fees count toward it:** month K's fee = `max(monthly_fee − (buy fees + sell fees paid in month K), 0)`. Only fees actually paid ("fee paid" ticked) count. The fee is the last event of its day, so all the month's trades are counted.
   - In the future there are no trades, so every month after the free period pays the full fee (the hypothetical cash-out sale doesn't reduce it).
 - **FIFO:** a sale takes the oldest purchases (lots) of that stock first. A lot sold in part keeps the rest of its shares and the matching part of its cost. Each lot is taxed with the same tax rule as before: its own cost (buy fee included) and the inflation since its date. All lots of one sale are one trade: one fee, split by value.
-- **Tax break:** refund = `min(X, capital-gains tax paid on sales during calendar year Y)`. It's adjusted for inflation plus simple interest (`REFUND_INTEREST`) **from Dec 31 of Y** until it arrives, and then added to the account cash. The refund date must be after Dec 31 of Y. A refund date after today is "expected": it's counted in the future simulation when it arrives.
+- **Tax break:** refund = `min(X, capital-gains tax paid on sales during calendar year Y)`. It's adjusted for inflation plus simple interest (`refund_interest`) **from Dec 31 of Y** until it arrives, and then added to the account cash. The refund date must be after Dec 31 of Y. A refund date after today is "expected": it's counted in the future simulation when it arrives.
 - **Order:** by date. On the same date, refunds come first (a buy that day can use them), then the rows in the order the user entered them, then the monthly fee (end of the day).
-- **Inflation:** before today, `INFLATION` (or its first value if it's a list) for every year; after today, `INFLATION` per year. Partial years use fractional powers (days / 365.25).
+- **Inflation:** before today, the monthly CPI (see above; a missing month uses the inflation setting, or its first value if it's a list); after today, the inflation setting per year. Partial years use fractional powers (days / 365.25).
 - **Future:** the investor holds every stock, and the cash stays in the cash account (no automatic buys): the monthly fees keep coming out of it and expected refunds are added when they arrive (before that, a refund is counted as if paid at that moment). The value at time t = every stock sold then (one trade per stock, fee + tax) + the cash account.
 - Not modelled: loss offsets (a lot without a real gain pays 0 tax, as before), dividends, currencies. A hypothetical cash-out doesn't create new refunds.
 - **Errors** found in the history (a row before the account opening date, an invalid opening date or number of free months, selling more shares than held at that date, withdrawing more cash than there is, dates in the future, two tax breaks for one year, a refund date before the end of its year) are listed in red in tab 1, and Run doesn't start until they are fixed.
@@ -277,11 +283,11 @@ A second, real-world mode: the investor enters **his own history** instead of co
   2. **Cash account**: the balance (may be negative).
   3. **Total** = stocks + cash. From today on it is the same as the years table.
   4. **Inflation deposit** (from `analysis.py`): every deposit goes in on its date and every withdrawal comes out on its date; it only grows with inflation (no tax, no fees, no new money after today).
-- **Past stock prices are estimated:** the model only knows a stock's price on its trade dates and today. In between, the price grows at a steady yearly rate (`price_at`, geometric interpolation), so the past part of the stocks and total lines is a rough estimate. Past inflation uses INFLATION (or its first value).
+- **Past stock prices are estimated:** the model only knows a stock's price on its trade dates and today. In between, the price grows at a steady yearly rate (`price_at`, geometric interpolation), so the past part of the stocks and total lines is a rough estimate. Past inflation uses the monthly CPI (see above).
 - How the past is computed: `run_history` keeps a snapshot (time, cash, lots) after every event. At every event and every month end, the last snapshot is used; the cash grows with `grow_cash` (a debt grows with inflation) and every stock is valued with `cash_out_stock` at the estimated price. The future part (one point per month) uses `cash_at` and `money_at`.
 
 ### Code
-- `portfolio.py`: the rows (`Buy`, `Sell`, `Deposit`, `Withdraw`, `TaxBreak`), `Lot`, `State`; `years_from_today`, `inflation_between`, `refund_paid`; `month_ends`, `add_months`, `monthly_fee`, `grow_cash`, `add_trade_fee` (the cash account and the fees); `take_fifo`, `sell_lot_parts`; `check_rows`, `run_history` (the history → `State`); `summary_today`, `cash_at`, `money_at`, `future_fee_times`, `simulate_future`; `known_prices`, `price_at`, `past_lines`, `chart_lines`, `CHART_LINES`, `draw_portfolio_chart` (the chart); `save_portfolio`, `load_portfolio` (JSON). It reuses `trade_fee`, `tax_on_sale`, `sell_together`, `growth_between` and the parse functions from `investment_comparison.py`.
+- `portfolio.py`: the rows (`Buy`, `Sell`, `Deposit`, `Withdraw`, `TaxBreak`), `Lot`, `State`; `shares_value`, `years_from_today`, `year_end`; `month_ends`, `add_months`, `grow_cash`, `add_trade_fee` (the cash account and the fees); `take_fifo`, `sell_lot_parts`; `check_rows`, `run_history` (the history → `State`); `summary_today`, `cash_at`, `money_at`, `future_fee_times`, `simulate_future`; `known_prices`, `price_at`, `past_lines`, `chart_lines`, `CHART_LINES`, `draw_portfolio_chart` (the chart); `save_portfolio`, `load_portfolio` (JSON). Every calculation takes a `rules` argument (a `Rules`: the settings, today's date, the years simulated); the fee, tax, refund and inflation rules come from it.
 - `portfolio_gui.py`: `PortfolioApp` with three tabs (Transactions, Tax breaks, Today and future), Open / Save / Run / Settings..., and the results on the right.
 
 ### Checks
@@ -298,7 +304,7 @@ A second, real-world mode: the investor enters **his own history** instead of co
 A module for analysis, comparisons and suggestions on top of portfolio mode (more will be added later). The results are shown under "Suggestions" in the portfolio window after Run.
 
 ### Suggestion 1: how much to sell today to use this year's tax break
-- A tax break of X for **this year** (today's year; earlier years can't be used anymore) gives back `min(X, tax paid on sales this year)`. To use all of it, the sales this year must pay X in tax: a real gain of about `X / TAX_RATE` (e.g. ₪200 / 25% = ₪800).
+- A tax break of X for **this year** (today's year; earlier years can't be used anymore) gives back `min(X, tax paid on sales this year)`. To use all of it, the sales this year must pay X in tax: a real gain of about `X / tax_rate` (e.g. ₪200 / 25% = ₪800).
 - The model also counts:
   - **tax already paid this year:** the sale only needs to pay `X − tax_by_year[this year]` (nothing to do if that is ≤ 0);
   - **FIFO:** the oldest lots are sold first, each with its own cost and inflation, so a lot with little or no real gain needs more shares;
@@ -313,16 +319,16 @@ A module for analysis, comparisons and suggestions on top of portfolio mode (mor
 - **Money-weighted yearly return** (like Excel's XIRR): the one yearly rate r for which every flow, grown at r until today, adds up to zero: `Σ amount × (1 + r)^(−t) = 0` (t in years from today, money in < 0, money out and today's value > 0). Found by halving the range [−99%, +1000%] (`yearly_return`). It counts when each shekel went in, unlike profit / deposits.
 - **Whole portfolio:** deposits in, withdrawals out, and today's value: **before tax** = cash + market value of the stocks; **after tax** = "If you sell everything today". Monthly and trade fees, taxes and received refunds are already in the cash; expected refunds are not counted.
 - **Per stock** (every stock ever bought, held or sold): each buy in (price × shares + buy fee); each sale out (value − sell fee, and − its tax for after tax, from `State.sales`); today's value if held (market value / `cash_out_stock`).
-- **Above inflation:** `(1 + r) / INFLATION − 1`.
-- **Under a year** (from the first flow to the last: today if held, the last sale if sold): the plain return over the period is shown instead, `R = money out / money in − 1`, e.g. "+5.0% in 3 months"; above inflation: `(1 + R) / INFLATION^years − 1`.
+- **Above inflation:** `(1 + r) / inflation − 1`.
+- **Under a year** (from the first flow to the last: today if held, the last sale if sold): the plain return over the period is shown instead, `R = money out / money in − 1`, e.g. "+5.0% in 3 months"; above inflation: `(1 + R) / inflation^years − 1`.
 - Shown in the portfolio window: one summary line (the whole portfolio after tax) and the "Yearly return" tab next to "Stocks today" (Stock | Since | Before tax | After tax).
 - Functions: `yearly_return`, `describe_return`, `portfolio_flows`, `stock_flows`, `return_rows`.
-- Checks (no fees, INFLATION 1.03): 1000 → 1210 in 2 years = 10.0% a year (6.8% above inflation); 1000 two years ago + 1000 one year ago → 2310 = 10.0%; a withdrawal counts as money out; 1000 → 1050 in 3 months = "+5.0% in 3 months"; a stock sold after 1.5 years for 1100 = 1.1^(1/1.5) − 1 before tax, and with its real tax after tax; a stock sold after 10 months → the plain return.
+- Checks (no fees, inflation 1.03): 1000 → 1210 in 2 years = 10.0% a year (6.8% above inflation); 1000 two years ago + 1000 one year ago → 2310 = 10.0%; a withdrawal counts as money out; 1000 → 1050 in 3 months = "+5.0% in 3 months"; a stock sold after 1.5 years for 1100 = 1.1^(1/1.5) − 1 before tax, and with its real tax after tax; a stock sold after 10 months → the plain return.
 
 ### Comparison 1: an inflation deposit
 - What you would have if every deposit had gone into a deposit that only grows with inflation (no tax, no fees), and every withdrawal had been taken out of it on its date: at time t, `Σ deposits × inflation since the deposit − Σ withdrawals × inflation since the withdrawal` (rows up to t). It is line 4 of the portfolio chart.
 - Function: `inflation_deposit(rows, times, today, inflation)`.
-- Check (INFLATION 1.03): ₪1000 on 2025-01-01 + ₪1000 on 2025-08-20 → today `1000·1.03^(d1/365.25) + 1000·1.03^(d2/365.25)`, one year later × 1.03; a withdrawal subtracts its grown amount.
+- Check (inflation 1.03): ₪1000 on 2025-01-01 + ₪1000 on 2025-08-20 → today `1000·1.03^(d1/365.25) + 1000·1.03^(d2/365.25)`, one year later × 1.03; a withdrawal subtracts its grown amount.
 
 ---
 
@@ -330,7 +336,7 @@ A module for analysis, comparisons and suggestions on top of portfolio mode (mor
 
 - Run all of them from the project folder: `.venv\Scripts\python.exe -m pytest` (or `pytest -q`). They take under a second. Install pytest once with `pip install -r requirements-dev.txt`.
 - Files: `test_persons.py` (the 5 persons: the reference tables below, trade fees, Person 5's share), `test_portfolio.py` (cash account, monthly fee, free months, FIFO, refunds, errors, future, save/load), `test_analysis.py` (tax-break suggestion, yearly return, inflation deposit), `test_chart.py` (estimated past prices, the chart lines), `test_inflation_cpi.py` (the monthly CPI), `test_prices_and_settings.py` (agorot prices, the Settings functions).
-- `conftest.py`: the `restore_settings` fixture (automatic) puts back every model setting (UPPER_CASE names in `investment_comparison` and `portfolio`) after each test, so tests don't affect each other. The `simple_rules` fixture gives the rules most tests were written for: prices in shekels and one flat inflation for the past.
+- `conftest.py`: the `restore_settings` fixture (automatic) puts back the persons script's module values (UPPER_CASE names in `investment_comparison`, `SETTINGS` included) after each test. Portfolio mode needs nothing restored: each test file builds its own `Rules(Settings(inflation=..., monthly_cpi={}, ...), today, years)` with a small `rules(...)` helper (one flat inflation for the past unless the test is about the CPI). Share prices in the tests are in agorot.
 - Only the model is tested; the windows (`gui.py`, `portfolio_gui.py`) are checked by hand.
 
 ## Working preferences

@@ -17,6 +17,7 @@ Run with:  python portfolio_gui.py
 """
 
 import tkinter as tk
+from dataclasses import replace
 from datetime import date
 from tkinter import filedialog
 from tkinter import font as tkfont
@@ -27,37 +28,46 @@ from matplotlib.figure import Figure
 from tkcalendar import DateEntry
 
 import analysis as an
-import investment_comparison as ic
+import investment_comparison as ic  # only for the default years and yield (the same as the persons window)
 import portfolio as pf
+from rules import Rules, parse_number, parse_yield
+from settings import DEFAULT_FREE_MONTHS, Settings, max_years
 
 ROW_TYPES = ["Buy", "Sell", "Deposit", "Withdraw"]
 
-# The model settings the user can change in the Settings dialog: (name in investment_comparison.py, label, kind).
+# The model settings the user can change in the Settings dialog:
+#     (key in the saved file, field of Settings, label, kind)
 # kind: "factor" = a yearly factor or a list of them (as typed), "percent" = typed as %, stored as a fraction,
 # "interest" = typed as % a year, stored as 1 + rate, "shekels" = a plain amount.
 MODEL_SETTINGS = [
-    ("INFLATION", "Inflation (yearly factor, e.g. 1.03 = 3%; or one per year:\n1.03, 1.025, ...). For the future, and for past\nmonths missing from israel_cpi.csv", "factor"),
-    ("TAX_RATE", "Tax on the real gain (%)", "percent"),
-    ("REFUND_INTEREST", "Interest on a late tax refund (% a year, simple)", "interest"),
-    ("MONTHLY_FEE", "Monthly broker fee (₪)", "shekels"),
-    ("TRADE_FEE_RATE", "Trade fee (% of the trade)", "percent"),
-    ("MIN_TRADE_FEE", "Minimum trade fee (₪)", "shekels"),
+    ("INFLATION", "inflation", "Inflation (yearly factor, e.g. 1.03 = 3%; or one per year:\n1.03, 1.025, ...). For "
+                               "the future, and for past\nmonths missing from israel_cpi.csv", "factor"),
+    ("TAX_RATE", "tax_rate", "Tax on the real gain (%)", "percent"),
+    ("REFUND_INTEREST", "refund_interest", "Interest on a late tax refund (% a year, simple)", "interest"),
+    ("MONTHLY_FEE", "monthly_fee", "Monthly broker fee (₪)", "shekels"),
+    ("TRADE_FEE_RATE", "trade_fee_rate", "Trade fee (% of the trade)", "percent"),
+    ("MIN_TRADE_FEE", "min_trade_fee", "Minimum trade fee (₪)", "shekels"),
 ]
-DEFAULT_SETTINGS = {name: getattr(ic, name) for name, label, kind in MODEL_SETTINGS}  # the values in the code
+KINDS = {key: kind for key, field_name, label, kind in MODEL_SETTINGS}
 
 
-def setting_to_text(name, value):
+def short_label(label):
+    """A setting's label without its explanation in brackets, e.g. "Monthly broker fee"."""
+    return label.split(" (")[0]
+
+
+def setting_to_text(key, value):
     """
     Show a model setting the way the user types it in the Settings dialog.
 
     Args:
-        name (str): the setting's name (as in MODEL_SETTINGS).
-        value (float or list[float]): its value in the model.
+        key (str): the setting's key (as in MODEL_SETTINGS).
+        value (float or list[float]): its value in Settings.
 
     Returns:
-        str: e.g. "1.03", "1.03, 1.025", "25" (TAX_RATE 0.25), "4" (REFUND_INTEREST 1.04).
+        str: e.g. "1.03", "1.03, 1.025", "25" (tax_rate 0.25), "4" (refund_interest 1.04).
     """
-    kind = {setting: kind for setting, label, kind in MODEL_SETTINGS}[name]
+    kind = KINDS[key]
     if kind == "factor":
         return ", ".join(f"{v:g}" for v in value) if isinstance(value, list) else f"{value:g}"
     if kind == "percent":
@@ -67,75 +77,99 @@ def setting_to_text(name, value):
     return f"{value:g}"
 
 
-def setting_from_text(name, text):
+def setting_from_text(key, text):
     """
     Read a model setting typed in the Settings dialog.
 
     Args:
-        name (str): the setting's name (as in MODEL_SETTINGS).
+        key (str): the setting's key (as in MODEL_SETTINGS).
         text (str): what the user typed.
 
     Returns:
-        float or list[float]: the value for the model.
+        float or list[float]: the value for Settings.
 
     Raises:
         ValueError: with a message for the user, if the text is not valid.
     """
-    kind = {setting: kind for setting, label, kind in MODEL_SETTINGS}[name]
+    kind = KINDS[key]
     if kind == "factor":
-        return ic.parse_yield(text, None)
+        return parse_yield(text, None)
     if kind == "percent":
-        return ic.parse_number(text, minimum=0, maximum=100) / 100
+        return parse_number(text, minimum=0, maximum=100) / 100
     if kind == "interest":
-        return 1 + ic.parse_number(text, minimum=0) / 100
-    return ic.parse_number(text, minimum=0)
+        return 1 + parse_number(text, minimum=0) / 100
+    return parse_number(text, minimum=0)
 
 
-def apply_settings(texts):
+def settings_to_texts(settings):
     """
-    Check every typed setting and, only if all are valid, put them in the model (investment_comparison.py).
+    The model settings as the user types them (also how they are saved in the file).
 
     Args:
-        texts (dict[str, str]): setting name -> what the user typed.
+        settings (Settings): the model settings.
 
     Returns:
-        dict[str, str]: setting name -> error message (empty if everything was valid and applied).
+        dict[str, str]: key -> text.
+    """
+    return {key: setting_to_text(key, getattr(settings, field_name)) for key, field_name, label, kind in MODEL_SETTINGS}
+
+
+def apply_settings(texts, settings):
+    """
+    Check every typed setting; only if all are valid, make new settings with them.
+
+    Args:
+        texts (dict[str, str]): key -> what the user typed (missing keys keep their value in `settings`).
+        settings (Settings): the settings to start from (e.g. the current ones).
+
+    Returns:
+        tuple[Settings, dict[str, str]]: the new settings (`settings` unchanged if anything is wrong), and
+            key -> error message (empty if everything was valid).
     """
     values, problems = {}, {}
-    for name, label, kind in MODEL_SETTINGS:
+    for key, field_name, label, kind in MODEL_SETTINGS:
+        if key not in texts:
+            continue
         try:
-            values[name] = setting_from_text(name, texts[name])
+            values[field_name] = setting_from_text(key, texts[key])
         except ValueError as error:
-            problems[name] = str(error)
-    if not problems:
-        for name, value in values.items():
-            setattr(ic, name, value)
-    return problems
+            problems[key] = str(error)
+    if problems:
+        return settings, problems
+    return replace(settings, **values), {}
 
 
-def cpi_text():
+def cpi_text(settings):
     """
     Which past months use Israel's monthly CPI (from israel_cpi.csv).
+
+    Args:
+        settings (Settings): the model settings.
 
     Returns:
         str: e.g. "Past inflation: Israel's monthly CPI from israel_cpi.csv (2023-01 to 2026-11); other months use
             the inflation below."
     """
-    if not pf.MONTHLY_CPI:
+    if not settings.monthly_cpi:
         return "Past inflation: israel_cpi.csv was not found, so the inflation below is used for every month."
-    first, last = min(pf.MONTHLY_CPI), max(pf.MONTHLY_CPI)
+    first, last = min(settings.monthly_cpi), max(settings.monthly_cpi)
     return (f"Past inflation: Israel's monthly CPI from israel_cpi.csv ({first[0]}-{first[1]:02d} to "
             f"{last[0]}-{last[1]:02d});\nother months use the inflation below. Add a line there every month.")
 
 
-def changed_settings():
+def changed_settings(settings):
     """
-    The settings that differ from the values in the code.
+    The settings that differ from the defaults in settings.py.
+
+    Args:
+        settings (Settings): the model settings.
 
     Returns:
-        list[str]: their labels, shortened (e.g. ["Inflation", "Monthly broker fee"]).
+        list[str]: their short labels (e.g. ["Inflation", "Monthly broker fee"]).
     """
-    return [label.split(" (")[0] for name, label, kind in MODEL_SETTINGS if getattr(ic, name) != DEFAULT_SETTINGS[name]]
+    defaults = Settings()
+    return [short_label(label) for key, field_name, label, kind in MODEL_SETTINGS
+            if getattr(settings, field_name) != getattr(defaults, field_name)]
 
 
 def money(value):
@@ -188,6 +222,7 @@ class PortfolioApp:
         """
         self.root = root
         self.today = today or date.today()
+        self.settings = Settings()   # the model settings (inflation, tax, fees): changed in the Settings dialog
         root.title("My portfolio")
         self.rows = []          # Buy, Sell, Deposit and Withdraw rows, sorted by date (same date: in the order entered)
         self.tax_breaks = []    # TaxBreak rows, sorted by year
@@ -313,7 +348,7 @@ class PortfolioApp:
         self.open_date.bind("<FocusOut>", lambda event: self.refresh())
         ttk.Label(account, text="Free months (no monthly fee)").grid(row=0, column=2, sticky="w", padx=(12, 0))
         self.free_entry = ttk.Entry(account, width=8)
-        self.free_entry.insert(0, str(ic.FREE_MONTHS))
+        self.free_entry.insert(0, str(DEFAULT_FREE_MONTHS))
         self.free_entry.grid(row=0, column=3, sticky="w", padx=8)
         self.free_entry.bind("<FocusOut>", lambda event: self.refresh())
         self.free_entry.bind("<Return>", lambda event: self.refresh())
@@ -393,11 +428,11 @@ class PortfolioApp:
         kind = self.type_box.get()
         check("date", lambda text: parse_date(text, latest=self.today))
         if kind in ("Deposit", "Withdraw"):
-            check("amount", lambda text: ic.parse_number(text, minimum=0.01))
+            check("amount", lambda text: parse_number(text, minimum=0.01))
         else:
             check("stock", self.parse_stock)
-            check("shares", lambda text: ic.parse_number(text, minimum=1e-9))
-            check("price", lambda text: ic.parse_number(text, minimum=1e-9))
+            check("shares", lambda text: parse_number(text, minimum=1e-9))
+            check("price", lambda text: parse_number(text, minimum=1e-9))
         self.show_errors(["row_date", "row_stock", "row_shares", "row_price", "row_amount"], problems)
         if problems:
             self.set_status("Please fix the transaction fields marked in red.", error=True)
@@ -546,8 +581,8 @@ class PortfolioApp:
         problems, values = {}, {}
         for name, entry, parse in [
                 ("year", self.break_year,
-                 lambda text: ic.parse_number(text, whole=True, minimum=1900, maximum=self.today.year)),
-                ("amount", self.break_amount, lambda text: ic.parse_number(text, minimum=0)),
+                 lambda text: parse_number(text, whole=True, minimum=1900, maximum=self.today.year)),
+                ("amount", self.break_amount, lambda text: parse_number(text, minimum=0)),
                 ("date", self.break_date, parse_date)]:
             if name == "date" and not self.refund_var.get():
                 values["date"] = None
@@ -708,18 +743,20 @@ class PortfolioApp:
         Returns:
             None
         """
-        self.fee_check.config(text=f"I paid the trade fee ({ic.TRADE_FEE_RATE:.2%}, at least ₪{ic.MIN_TRADE_FEE:g})")
+        settings = self.settings
+        self.fee_check.config(
+            text=f"I paid the trade fee ({settings.trade_fee_rate:.2%}, at least ₪{settings.min_trade_fee:g})")
         self.breaks_info.config(
             text=f"A tax break of ₪X for year Y gives back min(X, the tax you paid on sales during Y). It is adjusted "
-                 f"for inflation plus {ic.REFUND_INTEREST - 1:.1%} simple interest from Dec 31 of Y until it arrives, "
-                 f"and then it is added to the account cash. No refund date = not received.")
-        inflation = setting_to_text("INFLATION", ic.INFLATION)
+                 f"for inflation plus {settings.refund_interest - 1:.1%} simple interest from Dec 31 of Y until it "
+                 f"arrives, and then it is added to the account cash. No refund date = not received.")
+        inflation = setting_to_text("INFLATION", settings.inflation)
         self.shared_info.config(
             text=f"Model settings (change them with Settings... under the tabs): inflation {inflation}, tax "
-                 f"{ic.TAX_RATE:.0%}, refund interest {ic.REFUND_INTEREST - 1:.1%} a year, broker fee "
-                 f"₪{ic.MONTHLY_FEE:g}/month (reduced by the trade fees paid that month, none during the free months), "
-                 f"trade fee {ic.TRADE_FEE_RATE:.2%} (at least ₪{ic.MIN_TRADE_FEE:g}).")
-        changed = changed_settings()
+                 f"{settings.tax_rate:.0%}, refund interest {settings.refund_interest - 1:.1%} a year, broker fee "
+                 f"₪{settings.monthly_fee:g}/month (reduced by the trade fees paid that month, none during the free "
+                 f"months), trade fee {settings.trade_fee_rate:.2%} (at least ₪{settings.min_trade_fee:g}).")
+        changed = changed_settings(settings)
         self.settings_note.config(text=f"Changed settings: {', '.join(changed)}." if changed else "")
 
     def open_settings(self):
@@ -736,27 +773,31 @@ class PortfolioApp:
         frame = ttk.Frame(dialog, padding=15)
         frame.pack(fill="both", expand=True)
         ttk.Label(frame, text="These settings are the same for every portfolio and usually don't need to change.\n"
-                              "They are saved with your file (Save).\n" + cpi_text(), foreground="gray",
+                              "They are saved with your file (Save).\n" + cpi_text(self.settings), foreground="gray",
                   justify="left").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
         entries, errors = {}, {}
-        for i, (name, label, kind) in enumerate(MODEL_SETTINGS):
+        texts = settings_to_texts(self.settings)
+        for i, (name, field_name, label, kind) in enumerate(MODEL_SETTINGS):
             ttk.Label(frame, text=label, justify="left").grid(row=1 + 2 * i, column=0, sticky="w")
             entries[name] = ttk.Entry(frame, width=24)
-            entries[name].insert(0, setting_to_text(name, getattr(ic, name)))
+            entries[name].insert(0, texts[name])
             entries[name].grid(row=1 + 2 * i, column=1, sticky="w", padx=(10, 0))
             errors[name] = ttk.Label(frame, style="Error.TLabel")
             errors[name].grid(row=2 + 2 * i, column=1, sticky="w", padx=(10, 0))
 
         def fill_defaults():
+            defaults = settings_to_texts(Settings())
             for setting, entry in entries.items():
-                self.set_entry(entry, setting_to_text(setting, DEFAULT_SETTINGS[setting]))
+                self.set_entry(entry, defaults[setting])
 
         def ok():
-            problems = apply_settings({setting: entry.get() for setting, entry in entries.items()})
+            settings, problems = apply_settings({setting: entry.get() for setting, entry in entries.items()},
+                                                self.settings)
             for setting, label in errors.items():
                 label.config(text=problems.get(setting, ""))
             if not problems:
                 dialog.destroy()
+                self.settings = settings
                 self.settings_changed()
 
         buttons = ttk.Frame(frame)
@@ -806,7 +847,7 @@ class PortfolioApp:
         except ValueError as error:
             problems["open_date"] = str(error)
         try:
-            values["free_months"] = ic.parse_number(self.free_entry.get(), whole=True, minimum=0)
+            values["free_months"] = parse_number(self.free_entry.get(), whole=True, minimum=0)
         except ValueError as error:
             problems["free_months"] = str(error)
         self.show_errors(["open_date", "free_months"], problems)
@@ -821,14 +862,14 @@ class PortfolioApp:
         Returns:
             pf.State: the account today (with its errors).
         """
-        inflation = pf.make_inflation(1, self.today)
+        rules = Rules(self.settings, self.today)
         account = self.read_account()
         if account is None:
-            state = pf.run_history(self.rows, self.tax_breaks, self.today, inflation)
+            state = pf.run_history(self.rows, self.tax_breaks, rules)
             state.errors.insert(0, "Please fix the trading account fields at the top of tab 1.")
             return state
         opened_on, free_months = account
-        return pf.run_history(self.rows, self.tax_breaks, self.today, inflation, opened_on, free_months)
+        return pf.run_history(self.rows, self.tax_breaks, rules, opened_on, free_months)
 
     def refresh(self):
         """
@@ -873,17 +914,17 @@ class PortfolioApp:
         """
         problems, values = {}, {}
         try:
-            values["years"] = ic.parse_number(self.years_entry.get(), whole=True, minimum=1, maximum=ic.max_years())
+            values["years"] = parse_number(self.years_entry.get(), whole=True, minimum=1, maximum=max_years(self.settings))
         except ValueError as error:
             problems["years"] = str(error)
         prices, yields = {}, {}
         for stock in pf.stocks_held(state):
             try:
-                prices[stock] = ic.parse_number(self.price_vars[stock].get(), minimum=1e-9)
+                prices[stock] = parse_number(self.price_vars[stock].get(), minimum=1e-9)
             except ValueError as error:
                 problems[f"price:{stock}"] = str(error)
             try:
-                yields[stock] = ic.parse_yield(self.yield_vars[stock].get(), values.get("years"))
+                yields[stock] = parse_yield(self.yield_vars[stock].get(), values.get("years"))
             except ValueError as error:
                 problems[f"yield:{stock}"] = str(error)
         self.show_errors(list(self.errors), problems)
@@ -910,18 +951,18 @@ class PortfolioApp:
         if future is None:
             return
         prices, yields, years = future
-        inflation = pf.make_inflation(years, self.today)
-        stock_rows, total_today = pf.summary_today(state, prices, inflation)
-        results, times, values = pf.simulate_future(state, prices, yields, years, self.today)
-        returns = an.return_rows(state, self.rows, prices, self.today, inflation)
+        rules = Rules(self.settings, self.today, years)
+        stock_rows, total_today = pf.summary_today(state, prices, rules)
+        results, times, values = pf.simulate_future(state, prices, yields, rules)
+        returns = an.return_rows(state, self.rows, prices, rules)
         self.show_summary(state, stock_rows, total_today, returns[0][3])
         self.returns_tree.delete(*self.returns_tree.get_children())
         for i, row in enumerate(returns):
             self.returns_tree.insert("", "end", values=row, tags=("all",) if i == 0 else ())
-        suggestions = an.tax_break_suggestions(state, self.tax_breaks, prices, self.today, inflation)
+        suggestions = an.tax_break_suggestions(state, self.tax_breaks, prices, rules)
         self.suggestions.config(text="\n".join(suggestions))
-        chart_times, lines = pf.chart_lines(state, self.rows, prices, yields, years, self.today)
-        lines["deposit"] = an.inflation_deposit(self.rows, chart_times, self.today, inflation)
+        chart_times, lines = pf.chart_lines(state, self.rows, prices, yields, rules)
+        lines["deposit"] = an.inflation_deposit(self.rows, chart_times, rules)
         self.chart = (chart_times, lines)
         self.show_future(results)
         self.set_status("Done. Change anything and press Run again.")
@@ -937,7 +978,7 @@ class PortfolioApp:
                     "yields": {stock: var.get() for stock, var in self.yield_vars.items()},
                     "years": self.years_entry.get(),
                     "opened_on": self.open_date.get(), "free_months": self.free_entry.get(),
-                    "model": {name: setting_to_text(name, getattr(ic, name)) for name, label, kind in MODEL_SETTINGS}}
+                    "model": settings_to_texts(self.settings)}
         pf.save_portfolio(path, self.rows, self.tax_breaks, settings)
         self.set_status(f"Saved to {path}.")
 
@@ -967,17 +1008,13 @@ class PortfolioApp:
         # An older file has no account fields: the account was opened on the first row's date
         first_day = self.rows[0].date.isoformat() if self.rows else self.today.isoformat()
         self.set_entry(self.open_date, settings.get("opened_on", first_day))
-        self.set_entry(self.free_entry, settings.get("free_months", str(ic.FREE_MONTHS)))
+        self.set_entry(self.free_entry, settings.get("free_months", str(DEFAULT_FREE_MONTHS)))
         # The model settings saved with the file (an older file has none: the defaults)
-        texts = {name: setting_to_text(name, value) for name, value in DEFAULT_SETTINGS.items()}
-        texts.update(settings.get("model", {}))
-        problems = apply_settings(texts)
-        if problems:
-            apply_settings({name: setting_to_text(name, value) for name, value in DEFAULT_SETTINGS.items()})
+        self.settings, problems = apply_settings(settings.get("model", {}), Settings())
         self.show_setting_texts()
         self.refresh()
         if problems:
-            labels = [label.split(" (")[0] for name, label, kind in MODEL_SETTINGS if name in problems]
+            labels = [short_label(label) for key, field_name, label, kind in MODEL_SETTINGS if key in problems]
             self.set_status(f"The file's model settings are not valid ({', '.join(labels)}); the defaults are used.",
                             error=True)
 

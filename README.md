@@ -60,7 +60,9 @@ In PyCharm: set **Settings → Tools → Python Integrated Tools → Default tes
 | `portfolio.py` | Portfolio mode model: the history, the cash account, fees, FIFO sales, refunds, the future, the chart, saving |
 | `portfolio_gui.py` | The portfolio window (and the Settings dialog) |
 | `analysis.py` | Suggestions, the yearly return and the inflation-deposit comparison |
-| `investment_comparison.py` | The 5 persons model, and the shared rules and default settings (tax, fees, inflation) |
+| `settings.py` | The model settings (`Settings`: inflation, tax, refund interest, fees, the CPI table) and their defaults |
+| `rules.py` | The rules both modes share (trade fee, tax on a sale, growth, input checks) and `Rules` for portfolio mode |
+| `investment_comparison.py` | The 5 persons model |
 | `gui.py` | The 5 persons window |
 | `israel_cpi.csv` | Israel's monthly CPI change (past inflation) |
 | `tests/` | The tests (pytest) |

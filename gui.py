@@ -18,6 +18,8 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolb
 from matplotlib.figure import Figure
 
 import investment_comparison as model
+from rules import parse_number, parse_yield
+from settings import max_years
 
 PERSON_DESCRIPTIONS = {
     1: "sells, pays the tax and reinvests every year",
@@ -134,10 +136,11 @@ class InvestmentApp:
             self.errors[name].grid(row=row, column=1, sticky="w", padx=(10, 0))
             row += 1
 
-        shared = (f"Shared settings (same for every investor): inflation {model.INFLATION}, "
-                  f"tax {model.TAX_RATE:.0%}, refund after {model.REFUND_DELAY_MONTHS} months "
-                  f"with interest {model.REFUND_INTEREST}, broker fee ₪{model.MONTHLY_FEE}/month, "
-                  f"trade fee {model.TRADE_FEE_RATE:.2%} (at least ₪{model.MIN_TRADE_FEE}).")
+        settings = model.SETTINGS
+        shared = (f"Shared settings (same for every investor): inflation {settings.inflation}, "
+                  f"tax {settings.tax_rate:.0%}, refund after {model.REFUND_DELAY_MONTHS} months "
+                  f"with interest {settings.refund_interest}, broker fee ₪{settings.monthly_fee}/month, "
+                  f"trade fee {settings.trade_fee_rate:.2%} (at least ₪{settings.min_trade_fee}).")
         ttk.Label(form, text=shared, wraplength=420, foreground="gray").grid(
             row=row, column=0, columnspan=2, sticky="w", pady=(12, 0))
         row += 1
@@ -184,13 +187,13 @@ class InvestmentApp:
             except ValueError as error:
                 problems[name] = str(error)
 
-        check("INITIAL_INVESTMENT", lambda text: model.parse_number(text, minimum=0))
-        check("VALUE_TODAY", lambda text: model.parse_number(text, minimum=0))
-        check("YEARS_BEFORE_TODAY", lambda text: model.parse_number(text, minimum=0))
-        check("YEARS", lambda text: model.parse_number(text, whole=True, minimum=1, maximum=model.max_years()))
+        check("INITIAL_INVESTMENT", lambda text: parse_number(text, minimum=0))
+        check("VALUE_TODAY", lambda text: parse_number(text, minimum=0))
+        check("YEARS_BEFORE_TODAY", lambda text: parse_number(text, minimum=0))
+        check("YEARS", lambda text: parse_number(text, whole=True, minimum=1, maximum=max_years(model.SETTINGS)))
         # The length of a yield list can only be checked if YEARS is valid
-        check("YIELD", lambda text: model.parse_yield(text, values.get("YEARS")))
-        check("TAX_BREAK", lambda text: model.parse_number(text, minimum=0))
+        check("YIELD", lambda text: parse_yield(text, values.get("YEARS")))
+        check("TAX_BREAK", lambda text: parse_number(text, minimum=0))
 
         values["PERSONS"] = [p for p, var in self.person_vars.items() if var.get()]
         if not values["PERSONS"]:

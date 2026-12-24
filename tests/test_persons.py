@@ -3,22 +3,31 @@
 import pytest
 
 import investment_comparison as ic
+from rules import per_year_list, stocks_bought_with, tax_on_sale, trade_fee
+from settings import Settings
 
+# The investor settings (module values of the persons script) and the model settings (a Settings value)
 BASE = dict(INITIAL_INVESTMENT=1000, VALUE_TODAY=1000, YIELD=1.8, YEARS=5, TAX_BREAK=175, REFUND_DELAY_MONTHS=6,
-            INFLATION=1.1, REFUND_INTEREST=1.04, PERSONS=[1, 2, 3, 4, 5], YEARS_BEFORE_TODAY=0, K=0, MONTHLY_FEE=0,
-            TRADE_FEE_RATE=0, MIN_TRADE_FEE=0)
-FEES = dict(TRADE_FEE_RATE=0.0008, MIN_TRADE_FEE=4.65)
-SCRIPT = dict(INITIAL_INVESTMENT=123099, VALUE_TODAY=165429, YIELD=1.0903, INFLATION=1.03, K=3, YEARS_BEFORE_TODAY=3,
+            PERSONS=[1, 2, 3, 4, 5], YEARS_BEFORE_TODAY=0, K=0)
+BASE_SETTINGS = dict(inflation=1.1, refund_interest=1.04, monthly_fee=0, trade_fee_rate=0, min_trade_fee=0)
+FEES = dict(trade_fee_rate=0.0008, min_trade_fee=4.65)
+SCRIPT = dict(INITIAL_INVESTMENT=123099, VALUE_TODAY=165429, YIELD=1.0903, inflation=1.03, K=3, YEARS_BEFORE_TODAY=3,
               TAX_BREAK=6534)
 K3 = dict(K=3, YEARS_BEFORE_TODAY=3, VALUE_TODAY=5832)
 
 
 def setup(**changes):
-    """Set the model settings (BASE + changes) and return the yields and inflation lists for 5 years."""
-    for name, value in dict(BASE, **changes).items():
+    """
+    Set the investor settings (UPPER_CASE names) and the model settings (lower_case names: Settings fields), on top
+    of BASE / BASE_SETTINGS. Returns the yields and inflation lists for 5 years.
+    """
+    investor = dict(BASE, **{name: value for name, value in changes.items() if name.isupper()})
+    model = dict(BASE_SETTINGS, **{name: value for name, value in changes.items() if name.islower()})
+    for name, value in investor.items():
         setattr(ic, name, value)
+    ic.SETTINGS = Settings(**model)
     ic.REFUND_TIME = ic.FIRST_SALE + ic.REFUND_DELAY_MONTHS / 12
-    return ic.per_year_list(ic.YIELD, 5), ic.per_year_list(ic.INFLATION, 5)
+    return per_year_list(ic.YIELD, 5), per_year_list(ic.SETTINGS.inflation, 5)
 
 
 def table(**changes):
@@ -36,7 +45,7 @@ def test_reference_table():
 
 
 def test_refund_interest_105():
-    assert table(REFUND_INTEREST=1.05)[5][3] == 14558
+    assert table(refund_interest=1.05)[5][3] == 14558
 
 
 def test_break_875():
@@ -67,8 +76,9 @@ def test_invested_3_years_ago_huge_break():
 
 @pytest.mark.parametrize("cash", [10, 100, 1000, 5817.14, 5817.15, 5817.16, 10000, 1e6])
 def test_stocks_plus_fee_is_cash(cash):
-    setup(**FEES)
-    assert ic.stocks_bought_with(cash) + ic.trade_fee(ic.stocks_bought_with(cash)) == pytest.approx(cash, abs=1e-9)
+    settings = Settings(**FEES)
+    stocks = stocks_bought_with(cash, settings)
+    assert stocks + trade_fee(stocks, settings) == pytest.approx(cash, abs=1e-9)
 
 
 def test_hand_calculations_with_fees():
@@ -88,7 +98,8 @@ def test_person5_sold_part_tax_equals_discount(changes):
     discount = ic.first_sale_tax_discount(yields, inflation)
     share = ic.person5_share_sold(discount, yields, inflation)
     value, cost, inflation_since = ic.original_holding(share, 1, yields, inflation)
-    assert ic.tax_on_sale(value, ic.trade_fee(value), cost, inflation_since) == pytest.approx(discount, abs=1e-6)
+    assert tax_on_sale(value, trade_fee(value, ic.SETTINGS), cost, inflation_since, ic.SETTINGS) == \
+        pytest.approx(discount, abs=1e-6)
 
 
 def test_trade_fees_cost_everyone_and_person1_most():

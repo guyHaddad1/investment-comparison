@@ -6,18 +6,21 @@ from datetime import date
 import pytest
 
 import analysis as an
-import investment_comparison as ic
 import portfolio as pf
+import settings
+from rules import Rules
+from settings import Settings
 
 TODAY = date(2026, 12, 23)
+CPI = settings.ISRAEL_CPI
 
 
 @pytest.fixture
 def inflation():
-    """Prices in shekels, the real CPI table, and 1.03 for the future and the missing months."""
-    pf.AGOROT_PER_SHEKEL = 1
-    ic.INFLATION = 1.03
-    return pf.make_inflation(2, TODAY)
+    """The real CPI table (without December 2026, in case it was added to the file), and 1.03 for the future and the
+    missing months."""
+    cpi = {month: factor for month, factor in CPI.items() if month != (2026, 12)}
+    return Rules(Settings(inflation=1.03, monthly_cpi=cpi), TODAY, 2)
 
 
 def t(day):
@@ -25,46 +28,41 @@ def t(day):
 
 
 def year_factor(year):
-    return math.prod(pf.MONTHLY_CPI[(year, month)] for month in range(1, 13))
+    return math.prod(CPI[(year, month)] for month in range(1, 13))
 
 
 def test_the_file_loads():
-    assert len(pf.MONTHLY_CPI) >= 47 and min(pf.MONTHLY_CPI) == (2023, 1)
+    assert len(CPI) >= 47 and min(CPI) == (2023, 1)
+    assert Settings().monthly_cpi == CPI  # the default settings use the file
     assert year_factor(2023) == pytest.approx(1.030, abs=0.002)
     assert year_factor(2024) == pytest.approx(1.032, abs=0.002)
 
 
 def test_whole_and_half_month(inflation):
-    assert pf.inflation_between(t(date(2026, 4, 1)), t(date(2026, 5, 1)), inflation) == pytest.approx(1.012)
-    assert pf.inflation_between(t(date(2026, 4, 1)), t(date(2026, 4, 16)), inflation) == pytest.approx(1.012 ** 0.5)
+    assert inflation.inflation_between(t(date(2026, 4, 1)), t(date(2026, 5, 1))) == pytest.approx(1.012)
+    assert inflation.inflation_between(t(date(2026, 4, 1)), t(date(2026, 4, 16))) == pytest.approx(1.012 ** 0.5)
 
 
 def test_missing_month_uses_the_setting(inflation):
-    pf.MONTHLY_CPI.pop((2026, 12), None)  # in case December was added to the file
-    want = pf.MONTHLY_CPI[(2026, 11)] * 1.03 ** (22 / 365.25)
-    assert pf.inflation_between(t(date(2026, 11, 1)), 0, inflation) == pytest.approx(want)
+    want = CPI[(2026, 11)] * 1.03 ** (22 / 365.25)
+    assert inflation.inflation_between(t(date(2026, 11, 1)), 0) == pytest.approx(want)
 
 
 def test_before_2023_is_the_old_rule(inflation):
     days = (date(2022, 6, 1) - date(2021, 1, 1)).days
-    assert pf.inflation_between(t(date(2021, 1, 1)), t(date(2022, 6, 1)), inflation) == pytest.approx(1.03 ** (days / 365.25))
+    assert inflation.inflation_between(t(date(2021, 1, 1)), t(date(2022, 6, 1))) == pytest.approx(1.03 ** (days / 365.25))
 
 
 def test_into_the_future(inflation):
-    pf.MONTHLY_CPI.pop((2026, 12), None)
-    assert pf.inflation_between(t(date(2026, 12, 1)), 1, inflation) == pytest.approx(1.03 ** (22 / 365.25) * 1.03)
+    assert inflation.inflation_between(t(date(2026, 12, 1)), 1) == pytest.approx(1.03 ** (22 / 365.25) * 1.03)
 
 
-def test_plain_list_keeps_the_old_rule():
-    assert pf.inflation_between(-1, 0, [1.05]) == 1.05
-
-
-def test_sale_tax_uses_the_cpi(inflation):
-    ic.TRADE_FEE_RATE, ic.MIN_TRADE_FEE, ic.MONTHLY_FEE = 0, 0, 0
-    rows = [pf.Deposit(date(2025, 1, 1), 1000), pf.Buy(date(2025, 1, 1), "A", 10, 100, False),
-            pf.Sell(date(2026, 1, 1), "A", 10, 120, False)]
-    st = pf.run_history(rows, [], TODAY, inflation)
-    assert st.tax_by_year[2026] == pytest.approx(ic.TAX_RATE * (1200 - 1000 * year_factor(2025)))
+def test_sale_tax_uses_the_cpi():
+    no_fees = Rules(Settings(trade_fee_rate=0, min_trade_fee=0), TODAY)
+    rows = [pf.Deposit(date(2025, 1, 1), 1000), pf.Buy(date(2025, 1, 1), "A", 10, 10000, False),
+            pf.Sell(date(2026, 1, 1), "A", 10, 12000, False)]
+    st = pf.run_history(rows, [], no_fees)
+    assert st.tax_by_year[2026] == pytest.approx(0.25 * (1200 - 1000 * year_factor(2025)))
 
 
 def test_debt_over_april(inflation):
@@ -82,5 +80,5 @@ def test_bad_line_and_missing_file(tmp_path):
     path = tmp_path / "cpi.csv"
     path.write_text("month,change_percent\n2023-01,0.3\n2023-13,0.1\n")
     with pytest.raises(ValueError, match="line 3"):
-        pf.load_monthly_cpi(str(path))
-    assert pf.load_monthly_cpi(str(tmp_path / "none.csv")) == {}
+        settings.load_monthly_cpi(str(path))
+    assert settings.load_monthly_cpi(str(tmp_path / "none.csv")) == {}

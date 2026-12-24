@@ -4,24 +4,24 @@ from datetime import date
 
 import pytest
 
-import investment_comparison as ic
 import portfolio as pf
-
-pytestmark = pytest.mark.usefixtures("simple_rules")
+from rules import Rules
+from settings import Settings
 
 TODAY = date(2026, 12, 22)
-ROWS = [pf.Deposit(date(2025, 1, 10), 1000), pf.Buy(date(2025, 1, 10), "A", 6, 100, False),
-        pf.Sell(date(2026, 3, 5), "A", 2, 150, False)]
-PRICES, YIELDS = {"A": 180}, {"A": 1.05}
+ROWS = [pf.Deposit(date(2025, 1, 10), 1000), pf.Buy(date(2025, 1, 10), "A", 6, 10000, False),
+        pf.Sell(date(2026, 3, 5), "A", 2, 15000, False)]
+PRICES, YIELDS = {"A": 18000}, {"A": 1.05}
+# Inflation 1.03 for every month (no CPI table), no trade fees, ₪15 a month; 2 years
+RULES = Rules(Settings(inflation=1.03, monthly_cpi={}, trade_fee_rate=0, min_trade_fee=0, monthly_fee=15), TODAY, 2)
 
 
 @pytest.fixture
 def chart():
-    """Inflation 1.03, no trade fees, ₪15 a month from the opening day: (state, times, lines)."""
-    ic.INFLATION, ic.TRADE_FEE_RATE, ic.MIN_TRADE_FEE, ic.MONTHLY_FEE = 1.03, 0, 0, 15
-    st = pf.run_history(ROWS, [], TODAY, [1.03] * 2, opened_on=date(2025, 1, 10), free_months=0)
+    """The account opened on the first day, no free months: (state, times, lines)."""
+    st = pf.run_history(ROWS, [], RULES, opened_on=date(2025, 1, 10), free_months=0)
     assert not st.errors
-    times, lines = pf.chart_lines(st, ROWS, PRICES, YIELDS, 2, TODAY)
+    times, lines = pf.chart_lines(st, ROWS, PRICES, YIELDS, RULES)
     return st, times, lines
 
 
@@ -33,14 +33,14 @@ def test_price_at():
 
 def test_known_prices():
     t_buy, t_sell = pf.years_from_today(date(2025, 1, 10), TODAY), pf.years_from_today(date(2026, 3, 5), TODAY)
-    assert pf.known_prices(ROWS, PRICES, TODAY) == {"A": [(t_buy, 100), (t_sell, 150), (0.0, 180)]}
+    assert pf.known_prices(ROWS, PRICES, TODAY) == {"A": [(t_buy, 10000), (t_sell, 15000), (0.0, 18000)]}
 
 
 def test_today_matches_the_summary(chart):
     st, times, lines = chart
     i = times.index(0.0)
     assert lines["cash"][i] == pytest.approx(st.cash)
-    assert lines["total"][i] == pytest.approx(pf.summary_today(st, PRICES, [1.03] * 2)[1])
+    assert lines["total"][i] == pytest.approx(pf.summary_today(st, PRICES, RULES)[1])
 
 
 def test_cash_and_stocks_in_the_past(chart):
@@ -53,6 +53,6 @@ def test_cash_and_stocks_in_the_past(chart):
 
 def test_future_part_is_simulate_future(chart):
     st, times, lines = chart
-    results, future_times, values = pf.simulate_future(st, PRICES, YIELDS, 2, TODAY)
+    results, future_times, values = pf.simulate_future(st, PRICES, YIELDS, RULES)
     assert lines["total"][times.index(0.0):] == pytest.approx(values)
     assert times == sorted(times) and times[-1] == 2

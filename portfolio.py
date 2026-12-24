@@ -26,23 +26,20 @@ Rules:
       sold every stock at that moment, plus the cash account.
 
 Times: rows use calendar dates. Inside the code a time is in years from today (negative = in the past).
-The shared settings (INFLATION, TAX_RATE, REFUND_INTEREST, MONTHLY_FEE, trade fees) are the ones in
-investment_comparison.py.
+The model settings (inflation, tax rate, refund interest, fees, the monthly CPI) come in a Rules object
+(rules.py), made from a Settings value (settings.py) with today's date and the number of years simulated.
 Past inflation (before today) uses Israel's monthly CPI from israel_cpi.csv: a month's change is spread evenly over
-its days. A month that is not in the file uses INFLATION (its first value if it is a list) per day. The future uses
-INFLATION (one factor, or a list per year).
+its days. A month that is not in the file uses the inflation setting (its first value if it is a list) per day. The
+future uses the inflation setting (one factor, or a list per year).
 """
 
 import bisect
 import calendar
 import json
-import os
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 
-import investment_comparison as ic
-
-DAYS_PER_YEAR = 365.25
+from rules import DAYS_PER_YEAR, growth_between, per_year_list
 AGOROT_PER_SHEKEL = 100  # share prices are in agorot (like the Tel Aviv Stock Exchange); every other amount is in shekels
 
 
@@ -58,71 +55,6 @@ def shares_value(shares, price):
         float: shekels.
     """
     return shares * price / AGOROT_PER_SHEKEL
-CPI_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "israel_cpi.csv")
-
-
-def load_monthly_cpi(path):
-    """
-    Read the monthly CPI file: lines "YYYY-MM,change in %" (lines starting with # are comments, the first other line
-    is the header).
-
-    Args:
-        path (str): the CSV file.
-
-    Returns:
-        dict[tuple[int, int], float]: (year, month) -> the month's inflation factor (e.g. 0.3% -> 1.003).
-            Empty if the file doesn't exist.
-
-    Raises:
-        ValueError: if a line is not valid (with its line number).
-    """
-    if not os.path.exists(path):
-        return {}
-    factors = {}
-    with open(path, encoding="utf-8") as file:
-        lines = [(number, line.strip()) for number, line in enumerate(file, 1)]
-    lines = [(number, line) for number, line in lines if line and not line.startswith("#")]
-    for number, line in lines[1:]:  # skip the header
-        try:
-            month_text, change = line.split(",")
-            year, month = (int(part) for part in month_text.split("-"))
-            if not 1 <= month <= 12:
-                raise ValueError
-            factors[(year, month)] = 1 + float(change) / 100
-        except ValueError:
-            raise ValueError(f"{os.path.basename(path)}, line {number}: expected 'YYYY-MM,change in %', got '{line}'.")
-    return factors
-
-
-MONTHLY_CPI = load_monthly_cpi(CPI_FILE)  # the past inflation, month by month (tests may replace it)
-
-
-@dataclass
-class Inflation:
-    """The inflation the model uses: the monthly CPI for the past (relative to `today`), `future` after today."""
-    future: list   # yearly factors from today (future[0] is also used for past months missing from MONTHLY_CPI)
-    today: date
-
-    def __getitem__(self, year):
-        return self.future[year]
-
-    def __len__(self):
-        return len(self.future)
-
-
-def make_inflation(years, today):
-    """
-    The inflation for a run: the past from MONTHLY_CPI, the future from INFLATION.
-
-    Args:
-        years (int): how many years are simulated.
-        today (date): today's date.
-
-    Returns:
-        Inflation: to pass wherever an `inflation` argument is needed.
-    """
-    return Inflation(ic.per_year_list(ic.INFLATION, years), today)
-
 
 # ---------------------------- the user's rows ----------------------------
 
@@ -216,83 +148,6 @@ def year_end(year, today):
     return years_from_today(date(year, 12, 31), today)
 
 
-def past_inflation(day_start, day_end, fallback):
-    """
-    Inflation between two moments of the past, month by month: each month in MONTHLY_CPI gives
-    factor ** (days used / days in the month); a month not in it gives fallback ** (days / 365.25).
-
-    Args:
-        day_start (float): start, as a day number (date.toordinal(), may have a fraction).
-        day_end (float): end, as a day number (>= day_start).
-        fallback (float): the yearly factor for the months missing from MONTHLY_CPI.
-
-    Returns:
-        float: the inflation factor.
-    """
-    total = 1.0
-    day = date.fromordinal(int(day_start))
-    year, month = day.year, day.month
-    while True:
-        month_start = date(year, month, 1).toordinal()
-        month_days = calendar.monthrange(year, month)[1]
-        if month_start >= day_end:
-            return total
-        overlap = min(day_end, month_start + month_days) - max(day_start, month_start)
-        if overlap > 0:
-            if (year, month) in MONTHLY_CPI:
-                total *= MONTHLY_CPI[(year, month)] ** (overlap / month_days)
-            else:
-                total *= fallback ** (overlap / DAYS_PER_YEAR)
-        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
-
-
-def inflation_between(t_start, t_end, inflation):
-    """
-    Inflation from t_start to t_end. The part before today uses the monthly CPI (`past_inflation`) when `inflation`
-    is an Inflation, or inflation[0] for every year when it is a plain list; the part after today uses the yearly
-    list (like the original investment in investment_comparison.py).
-
-    Args:
-        t_start (float): start time in years from today (may be negative).
-        t_end (float): end time in years from today (>= t_start).
-        inflation (Inflation or list[float]): the inflation (see make_inflation), or yearly factors from today.
-
-    Returns:
-        float: the inflation factor.
-    """
-    past_years = max(min(t_end, 0) - t_start, 0)
-    if past_years == 0:
-        past = 1.0
-    elif isinstance(inflation, Inflation):
-        today = inflation.today.toordinal()
-        past = past_inflation(today + t_start * DAYS_PER_YEAR, today + min(t_end, 0) * DAYS_PER_YEAR, inflation[0])
-    else:
-        past = inflation[0] ** past_years
-    future = ic.growth_between(list(inflation), max(t_start, 0), t_end) if t_end > 0 else 1.0
-    return past * future
-
-
-def refund_paid(base, t_year_end, t_paid, inflation):
-    """
-    What the tax authority pays for a refund: the refund adjusted for inflation since the end of its tax year, plus
-    simple interest (REFUND_INTEREST).
-
-    Args:
-        base (float): the refund in shekels, as of the end of its tax year.
-        t_year_end (float): Dec 31 of the tax year, in years from today.
-        t_paid (float): the payment time, in years from today.
-        inflation (list[float]): yearly inflation factors from today.
-
-    Returns:
-        float: shekels paid (just `base` if it is paid on or before the end of the year).
-    """
-    waited = t_paid - t_year_end
-    if waited <= 0:
-        return base
-    interest_rate = ic.REFUND_INTEREST - 1
-    return base * inflation_between(t_year_end, t_paid, inflation) * (1 + interest_rate * waited)
-
-
 # ---------------------------- the cash account ----------------------------
 
 def month_ends(first_day, last_day):
@@ -333,25 +188,7 @@ def add_months(day, months):
     return date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
 
 
-def monthly_fee(month_end, free_until, trade_fees_in_month):
-    """
-    The broker fee taken at the end of a month: nothing during the free months, otherwise MONTHLY_FEE reduced by the
-    trade fees paid that month: max(MONTHLY_FEE - trade fees, 0).
-
-    Args:
-        month_end (date): the last day of the month.
-        free_until (date): the day the free months end.
-        trade_fees_in_month (float): buy and sell fees paid during that calendar month.
-
-    Returns:
-        float: the fee in shekels.
-    """
-    if month_end < free_until:
-        return 0
-    return max(ic.MONTHLY_FEE - trade_fees_in_month, 0)
-
-
-def grow_cash(cash, t_from, t_to, inflation):
+def grow_cash(cash, t_from, t_to, rules):
     """
     The cash account after some time: a negative balance (a debt) grows with inflation, positive cash stays the same.
 
@@ -359,13 +196,13 @@ def grow_cash(cash, t_from, t_to, inflation):
         cash (float): the balance at t_from.
         t_from (float): start time in years from today.
         t_to (float): end time in years from today (>= t_from).
-        inflation (list[float]): yearly inflation factors from today.
+        rules (Rules): the model rules (settings, today's date, years simulated).
 
     Returns:
         float: the balance at t_to.
     """
     if cash < 0:
-        return cash * inflation_between(t_from, t_to, inflation)
+        return cash * rules.inflation_between(t_from, t_to)
     return cash
 
 
@@ -380,14 +217,15 @@ class Lot:
     t: float
 
 
-def sell_lot_parts(parts, fee):
+def sell_lot_parts(parts, fee, rules):
     """
     Sell parts of lots in one trade: one fee, split between the parts in proportion to their value. Each part is
-    taxed separately (ic.tax_on_sale).
+    taxed separately (rules.tax_on_sale).
 
     Args:
         parts (list[tuple[float, float, float]]): each (value, cost, inflation_since_bought) at the sale.
         fee (float): the trade fee for the whole sale (0 if not paid).
+        rules (Rules): the model rules.
 
     Returns:
         tuple[float, float]: (cash left after the fee and the tax, the tax paid).
@@ -396,7 +234,7 @@ def sell_lot_parts(parts, fee):
     cash, tax = 0.0, 0.0
     for value, cost, inflation_since_bought in parts:
         fee_part = fee * value / total_value if total_value > 0 else 0
-        part_tax = ic.tax_on_sale(value, fee_part, cost, inflation_since_bought)
+        part_tax = rules.tax_on_sale(value, fee_part, cost, inflation_since_bought)
         cash += value - fee_part - part_tax
         tax += part_tax
     return cash, tax
@@ -516,7 +354,7 @@ def add_trade_fee(state, day, fee):
     state.trade_fees_by_month[month] = state.trade_fees_by_month.get(month, 0) + fee
 
 
-def run_history(rows, tax_breaks, today, inflation, opened_on=None, free_months=0):
+def run_history(rows, tax_breaks, rules, opened_on=None, free_months=0):
     """
     Go over the history in date order and build the account as it is today. A row that can't be done (selling more
     shares than held, withdrawing more cash than there is) is skipped and reported in `errors`. A buy may make the
@@ -529,8 +367,7 @@ def run_history(rows, tax_breaks, today, inflation, opened_on=None, free_months=
     Args:
         rows (list): Buy, Sell, Deposit and Withdraw rows, in the order the user entered them.
         tax_breaks (list[TaxBreak]): the tax breaks.
-        today (date): today's date.
-        inflation (list[float]): yearly inflation factors from today.
+        rules (Rules): the model rules (settings, today's date, years simulated).
         opened_on (date or None): the day the trading account was opened; the monthly fees start that month
             (None: no monthly fees).
         free_months (int): how many months after opening there is no monthly fee.
@@ -538,6 +375,7 @@ def run_history(rows, tax_breaks, today, inflation, opened_on=None, free_months=
     Returns:
         State: the account today.
     """
+    today = rules.today
     state = State(errors=check_rows(rows, tax_breaks, today, opened_on))
 
     # Events: (date, 0 for a refund / 1 for a row / 2 for the monthly fee, entry order, the item)
@@ -559,17 +397,17 @@ def run_history(rows, tax_breaks, today, inflation, opened_on=None, free_months=
             state.pending_refunds.append((item.year, refund, year_end(item.year, today), t, day))  # in the future
             continue
         if t_last is not None:
-            state.cash = grow_cash(state.cash, t_last, t, inflation)
+            state.cash = grow_cash(state.cash, t_last, t, rules)
         t_last = t
 
         if isinstance(item, TaxBreak):
             refund = min(item.amount, state.tax_by_year.get(item.year, 0))
             if refund > 0:
-                paid = refund_paid(refund, year_end(item.year, today), t, inflation)
+                paid = rules.refund_paid(refund, year_end(item.year, today), t)
                 state.cash += paid
                 state.refunds_received.append((item.year, day, paid))
         elif item == "fee":
-            fee = monthly_fee(day, state.free_until, state.trade_fees_by_month.get((day.year, day.month), 0))
+            fee = rules.monthly_fee(day, state.free_until, state.trade_fees_by_month.get((day.year, day.month), 0))
             state.cash -= fee
             state.fees_paid += fee
         elif isinstance(item, Deposit):
@@ -577,7 +415,7 @@ def run_history(rows, tax_breaks, today, inflation, opened_on=None, free_months=
             state.deposited += item.amount
         elif isinstance(item, Buy):
             value = shares_value(item.shares, item.price)
-            fee = ic.trade_fee(value) if item.fee_paid else 0
+            fee = rules.trade_fee(value) if item.fee_paid else 0
             cost = value + fee
             state.cash -= cost  # may make the cash account negative
             state.lots.append(Lot(item.stock, item.shares, cost, t))
@@ -588,10 +426,10 @@ def run_history(rows, tax_breaks, today, inflation, opened_on=None, free_months=
                 state.errors.append(f"{describe(item)}: you hold only {held:g} shares of {item.stock} then.")
                 continue
             value = shares_value(item.shares, item.price)
-            fee = ic.trade_fee(value) if item.fee_paid else 0
-            parts = [(shares_value(lot.shares, item.price), lot.cost, inflation_between(lot.t, t, inflation))
+            fee = rules.trade_fee(value) if item.fee_paid else 0
+            parts = [(shares_value(lot.shares, item.price), lot.cost, rules.inflation_between(lot.t, t))
                      for lot in take_fifo(state.lots, item.stock, item.shares)]
-            cash, tax = sell_lot_parts(parts, fee)
+            cash, tax = sell_lot_parts(parts, fee, rules)
             state.cash += cash
             state.sales.append((item.stock, t, value, fee, tax))
             add_trade_fee(state, day, fee)
@@ -607,7 +445,7 @@ def run_history(rows, tax_breaks, today, inflation, opened_on=None, free_months=
         state.snapshots.append((t, state.cash, [replace(lot) for lot in state.lots]))
 
     if t_last is not None:
-        state.cash = grow_cash(state.cash, t_last, 0, inflation)  # until today
+        state.cash = grow_cash(state.cash, t_last, 0, rules)  # until today
     return state
 
 
@@ -630,7 +468,7 @@ def stocks_held(state):
 
 # ---------------------------- today and the future ----------------------------
 
-def cash_out_stock(lots, price, t, inflation):
+def cash_out_stock(lots, price, t, rules):
     """
     Sell all the lots of one stock at time t in one trade (paying the trade fee and the tax).
 
@@ -638,23 +476,23 @@ def cash_out_stock(lots, price, t, inflation):
         lots (list[Lot]): the lots of this stock.
         price (float): the price per share at time t (agorot).
         t (float): the time of the sale, in years from today.
-        inflation (list[float]): yearly inflation factors from today.
+        rules (Rules): the model rules (settings, today's date, years simulated).
 
     Returns:
         float: shekels left after the fee and the tax.
     """
-    parts = [(shares_value(lot.shares, price), lot.cost, inflation_between(lot.t, t, inflation)) for lot in lots]
-    return ic.sell_together(parts)
+    parts = [(shares_value(lot.shares, price), lot.cost, rules.inflation_between(lot.t, t)) for lot in lots]
+    return rules.sell_together(parts)
 
 
-def summary_today(state, prices_today, inflation):
+def summary_today(state, prices_today, rules):
     """
     The account today, stock by stock.
 
     Args:
         state (State): the account today.
         prices_today (dict[str, float]): today's price per share of every stock held (agorot).
-        inflation (list[float]): yearly inflation factors from today.
+        rules (Rules): the model rules (settings, today's date, years simulated).
 
     Returns:
         tuple[list[dict], float]: one dict per stock held (stock, shares, cost, value, after_tax: what is left if it is
@@ -670,12 +508,12 @@ def summary_today(state, prices_today, inflation):
             "shares": sum(lot.shares for lot in lots),
             "cost": sum(lot.cost for lot in lots),
             "value": shares_value(sum(lot.shares for lot in lots), price),
-            "after_tax": cash_out_stock(lots, price, 0, inflation),
+            "after_tax": cash_out_stock(lots, price, 0, rules),
         })
     return rows, state.cash + sum(row["after_tax"] for row in rows)
 
 
-def cash_at(t, state, fee_times, inflation):
+def cash_at(t, state, fee_times, rules):
     """
     The cash account at time t >= 0. It starts from today's cash; the monthly fees are taken from it and the expected
     refunds are added when they arrive, and a negative balance grows with inflation in between. A refund that hasn't
@@ -685,7 +523,7 @@ def cash_at(t, state, fee_times, inflation):
         t (float): time in years from today (>= 0).
         state (State): the account today.
         fee_times (list[tuple[float, float]]): (time, fee) of every future month end (time in years from today, > 0).
-        inflation (list[float]): yearly inflation factors from today.
+        rules (Rules): the model rules (settings, today's date, years simulated).
 
     Returns:
         float: the balance in shekels (may be negative).
@@ -695,19 +533,19 @@ def cash_at(t, state, fee_times, inflation):
     not_arrived = 0.0
     for year, base, t_end, t_paid, day in state.pending_refunds:
         if t_paid <= t:
-            events.append((t_paid, 0, refund_paid(base, t_end, t_paid, inflation)))
+            events.append((t_paid, 0, rules.refund_paid(base, t_end, t_paid)))
         else:
-            not_arrived += refund_paid(base, t_end, t, inflation)
+            not_arrived += rules.refund_paid(base, t_end, t)
     events.sort()
 
     cash, t_last = state.cash, 0.0
     for t_event, kind, amount in events:
-        cash = grow_cash(cash, t_last, t_event, inflation) + amount
+        cash = grow_cash(cash, t_last, t_event, rules) + amount
         t_last = t_event
-    return grow_cash(cash, t_last, t, inflation) + not_arrived
+    return grow_cash(cash, t_last, t, rules) + not_arrived
 
 
-def money_at(t, state, prices_today, yields, fee_times, inflation):
+def money_at(t, state, prices_today, yields, fee_times, rules):
     """
     What the investor has at time t >= 0 if he sells every stock then (after the trade fees and the tax), plus the
     cash account (after the monthly fees). He holds every stock until then; the cash is not invested.
@@ -718,45 +556,45 @@ def money_at(t, state, prices_today, yields, fee_times, inflation):
         prices_today (dict[str, float]): today's price per share of every stock held (agorot).
         yields (dict[str, list[float]]): yearly growth factors from today, per stock held.
         fee_times (list[tuple[float, float]]): (time, fee) of every future month end.
-        inflation (list[float]): yearly inflation factors from today.
+        rules (Rules): the model rules (settings, today's date, years simulated).
 
     Returns:
         float: shekels.
     """
     holdings = {stock: [] for stock in yields}  # holdings per stock, each (value, cost, inflation_since_bought)
     for lot in state.lots:
-        value = shares_value(lot.shares, prices_today[lot.stock]) * ic.growth_between(yields[lot.stock], 0, t)
-        holdings[lot.stock].append((value, lot.cost, inflation_between(lot.t, t, inflation)))
+        value = shares_value(lot.shares, prices_today[lot.stock]) * growth_between(yields[lot.stock], 0, t)
+        holdings[lot.stock].append((value, lot.cost, rules.inflation_between(lot.t, t)))
 
-    money = cash_at(t, state, fee_times, inflation)
+    money = cash_at(t, state, fee_times, rules)
     for stock_holdings in holdings.values():
         if stock_holdings:
-            money += ic.sell_together(stock_holdings)  # one trade per stock
+            money += rules.sell_together(stock_holdings)  # one trade per stock
     return money
 
 
-def future_fee_times(state, today, years):
+def future_fee_times(state, rules):
     """
     The month ends after today (up to `years` years) and the monthly fee taken on each. There are no trades in the
     future, so the fee is the full MONTHLY_FEE once the free months are over.
 
     Args:
         state (State): the account today (no fees if it has no opening date).
-        today (date): today's date.
-        years (int): how many years are simulated.
+        rules (Rules): the model rules (today's date, the years simulated, the monthly fee).
 
     Returns:
         list[tuple[float, float]]: (time in years from today (> 0 and <= years), fee in shekels).
     """
     if state.opened_on is None:
         return []
+    today, years = rules.today, rules.years
     last_day = date(today.year + years + 1, 1, 1)
-    fees = [(years_from_today(day, today), monthly_fee(day, state.free_until, 0))
+    fees = [(years_from_today(day, today), rules.monthly_fee(day, state.free_until, 0))
             for day in month_ends(today, last_day)]
     return [(t, fee) for t, fee in fees if 0 < t <= years]
 
 
-def simulate_future(state, prices_today, yields, years, today):
+def simulate_future(state, prices_today, yields, rules):
     """
     The future simulation: the value every month and at every full year.
 
@@ -764,8 +602,8 @@ def simulate_future(state, prices_today, yields, years, today):
         state (State): the account today.
         prices_today (dict[str, float]): today's price per share of every stock held (agorot).
         yields (dict[str, float or list[float]]): yearly growth factor (or one per year) per stock held.
-        years (int): how many years to simulate.
-        today (date): today's date (the fees are taken at the end of every calendar month).
+        rules (Rules): the model rules; rules.years is how many years to simulate (the fees are taken at the end of
+            every calendar month).
 
     Returns:
         tuple: (results, times, values)
@@ -773,12 +611,12 @@ def simulate_future(state, prices_today, yields, years, today):
             times (list[float]): one time per month from today, in years.
             values (list[float]): the value at each time in `times`.
     """
-    inflation = make_inflation(years, today)
-    yield_lists = {stock: ic.per_year_list(factor, years) for stock, factor in yields.items()}
-    fee_times = future_fee_times(state, today, years)
+    years = rules.years
+    yield_lists = {stock: per_year_list(factor, years) for stock, factor in yields.items()}
+    fee_times = future_fee_times(state, rules)
 
     def value_at(t):
-        return money_at(t, state, prices_today, yield_lists, fee_times, inflation)
+        return money_at(t, state, prices_today, yield_lists, fee_times, rules)
 
     results = {year: value_at(year) for year in range(years + 1)}
     times = [m / 12 for m in range(years * 12 + 1)]
@@ -831,7 +669,7 @@ def price_at(points, t):
     return points[-1][1]
 
 
-def past_lines(state, rows, prices_today, today, inflation):
+def past_lines(state, rows, prices_today, rules):
     """
     The stocks (after the sell fee and the tax, if all sold then) and the cash account in the past, from the first
     event until today. Sampled at every event and every month end. The past stock prices are estimated with
@@ -841,14 +679,14 @@ def past_lines(state, rows, prices_today, today, inflation):
         state (State): the account today (with its snapshots).
         rows (list): Buy, Sell, Deposit and Withdraw rows.
         prices_today (dict[str, float]): today's price per share of every stock held (agorot).
-        today (date): today's date.
-        inflation (list[float]): yearly inflation factors from today.
+        rules (Rules): the model rules (settings, today's date, years simulated).
 
     Returns:
         tuple[list[float], list[float], list[float]]: times (years from today, <= 0), stocks values, cash values.
     """
     if not state.snapshots:
         return [], [], []
+    today = rules.today
     snapshot_times = [snapshot[0] for snapshot in state.snapshots]
     first_day = today + timedelta(days=snapshot_times[0] * DAYS_PER_YEAR)
     month_times = [years_from_today(day, today) for day in month_ends(first_day, today)]
@@ -859,18 +697,18 @@ def past_lines(state, rows, prices_today, today, inflation):
     stocks_values, cash_values = [], []
     for t in times:
         t_snapshot, cash, lots = state.snapshots[bisect.bisect_right(snapshot_times, t) - 1]
-        cash_values.append(grow_cash(cash, t_snapshot, t, inflation))
+        cash_values.append(grow_cash(cash, t_snapshot, t, rules))
         stocks = 0.0
         for stock in {lot.stock for lot in lots}:
             stock_lots = [lot for lot in lots if lot.stock == stock]
-            stocks += cash_out_stock(stock_lots, price_at(known[stock], t), t, inflation)
+            stocks += cash_out_stock(stock_lots, price_at(known[stock], t), t, rules)
         stocks_values.append(stocks)
     return times, stocks_values, cash_values
 
 
-def chart_lines(state, rows, prices_today, yields, years, today):
+def chart_lines(state, rows, prices_today, yields, rules):
     """
-    The lines of the chart, from the first event until `years` years from today: the stocks (after the sell fee and
+    The lines of the chart, from the first event until rules.years years from today: the stocks (after the sell fee and
     the tax, if all sold then), the cash account, and the total. The past part comes from `past_lines`, the future
     part (one point per month) from `cash_at` and `money_at`, like `simulate_future`.
 
@@ -879,25 +717,24 @@ def chart_lines(state, rows, prices_today, yields, years, today):
         rows (list): Buy, Sell, Deposit and Withdraw rows.
         prices_today (dict[str, float]): today's price per share of every stock held (agorot).
         yields (dict[str, float or list[float]]): yearly growth factor (or one per year) per stock held.
-        years (int): how many years to simulate.
-        today (date): today's date.
+        rules (Rules): the model rules; rules.years is how many years to simulate.
 
     Returns:
         tuple[list[float], dict[str, list[float]]]: times in years from today, and the values of the lines
             "stocks", "cash" and "total" at each time.
     """
-    inflation = make_inflation(years, today)
-    yield_lists = {stock: ic.per_year_list(factor, years) for stock, factor in yields.items()}
-    fee_times = future_fee_times(state, today, years)
+    years = rules.years
+    yield_lists = {stock: per_year_list(factor, years) for stock, factor in yields.items()}
+    fee_times = future_fee_times(state, rules)
 
-    times, stocks, cash = past_lines(state, rows, prices_today, today, inflation)
+    times, stocks, cash = past_lines(state, rows, prices_today, rules)
     times, stocks, cash = times[:-1], stocks[:-1], cash[:-1]  # today is the first point of the future part
     for m in range(years * 12 + 1):
         t = m / 12
-        cash_t = cash_at(t, state, fee_times, inflation)
+        cash_t = cash_at(t, state, fee_times, rules)
         times.append(t)
         cash.append(cash_t)
-        stocks.append(money_at(t, state, prices_today, yield_lists, fee_times, inflation) - cash_t)
+        stocks.append(money_at(t, state, prices_today, yield_lists, fee_times, rules) - cash_t)
     total = [s + c for s, c in zip(stocks, cash)]
     return times, {"stocks": stocks, "cash": cash, "total": total}
 
