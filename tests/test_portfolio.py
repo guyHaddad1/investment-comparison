@@ -1,5 +1,6 @@
 """Portfolio mode (portfolio.py): the cash account, fees, FIFO sales, refunds, errors, the future and saving."""
 
+import json
 from datetime import date
 
 import pytest
@@ -199,3 +200,45 @@ def test_save_and_load(tmp_path):
     breaks = [TaxBreak(2022, 5, date(2023, 6, 1)), TaxBreak(2023, 9)]
     pf.save_portfolio(path, rows, breaks, {"years": "5"})
     assert pf.load_portfolio(path) == (rows, breaks, {"years": "5"})
+
+
+def test_saved_file_has_the_format_version(tmp_path):
+    path = tmp_path / "portfolio.json"
+    pf.save_portfolio(path, [], [], {})
+    assert json.loads(path.read_text(encoding="utf-8"))["format_version"] == pf.FILE_FORMAT_VERSION
+
+
+def test_file_without_version_is_read_as_version_1(tmp_path):
+    path = tmp_path / "old.json"
+    path.write_text(json.dumps({"transactions": [{"type": "Deposit", "date": "2024-01-01", "amount": 5}],
+                                "tax_breaks": [], "settings": {}}), encoding="utf-8")
+    assert pf.load_portfolio(path)[0] == [Deposit(date(2024, 1, 1), 5)]
+
+
+def test_newer_file_is_refused(tmp_path):
+    path = tmp_path / "new.json"
+    path.write_text(json.dumps({"format_version": pf.FILE_FORMAT_VERSION + 1, "transactions": [], "tax_breaks": []}))
+    with pytest.raises(ValueError, match="newer version"):
+        pf.load_portfolio(path)
+
+
+def test_older_file_is_upgraded(tmp_path, monkeypatch):
+    """A made-up version 2 that doubles every amount: a version 1 file is upgraded on Open."""
+    def double_amounts(data):
+        for item in data["transactions"]:
+            item["amount"] *= 2
+        return data
+    monkeypatch.setattr(pf, "FILE_FORMAT_VERSION", 2)
+    monkeypatch.setattr(pf, "FILE_UPGRADES", {1: double_amounts})
+    path = tmp_path / "v1.json"
+    path.write_text(json.dumps({"format_version": 1, "transactions": [{"type": "Deposit", "date": "2024-01-01",
+                                                                       "amount": 5}], "tax_breaks": []}))
+    assert pf.load_portfolio(path)[0] == [Deposit(date(2024, 1, 1), 10)]
+
+
+@pytest.mark.parametrize("text", ["not json", "[1, 2]", '{"format_version": "x"}', '{"format_version": 1}'])
+def test_invalid_files(tmp_path, text):
+    path = tmp_path / "bad.json"
+    path.write_text(text)
+    with pytest.raises(ValueError, match="not a valid portfolio file"):
+        pf.load_portfolio(path)

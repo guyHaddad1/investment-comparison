@@ -954,9 +954,18 @@ def draw_portfolio_chart(ax, times, lines, shown, today):
 
 # ---------------------------- saving ----------------------------
 
+# The version of the saved file format. Raise it whenever the meaning of a saved field changes, and add a function to
+# FILE_UPGRADES that turns a file of the previous version into the new one, so older files still open correctly.
+# Version 1: share prices in agorot, other amounts in shekels, model settings under settings["model"].
+# (Files saved before versions existed have no "format_version" and are read as version 1.)
+FILE_FORMAT_VERSION = 1
+FILE_UPGRADES = {}  # version -> function(data) that returns the data in version + 1
+
+
 def save_portfolio(path, rows, tax_breaks, settings):
     """
-    Save the rows, the tax breaks and the other fields (as the user typed them) to a JSON file.
+    Save the rows, the tax breaks and the other fields (as the user typed them) to a JSON file, with the file format
+    version (FILE_FORMAT_VERSION).
 
     Args:
         path (str): the file to write.
@@ -967,7 +976,7 @@ def save_portfolio(path, rows, tax_breaks, settings):
     Returns:
         None
     """
-    data = {"transactions": [], "tax_breaks": [], "settings": settings}
+    data = {"format_version": FILE_FORMAT_VERSION, "transactions": [], "tax_breaks": [], "settings": settings}
     for row in rows:
         if isinstance(row, (Deposit, Withdraw)):
             data["transactions"].append({"type": type(row).__name__, "date": row.date.isoformat(),
@@ -985,7 +994,7 @@ def save_portfolio(path, rows, tax_breaks, settings):
 
 def load_portfolio(path):
     """
-    Read a file written by `save_portfolio`.
+    Read a file written by `save_portfolio`. A file of an older format version is upgraded first (FILE_UPGRADES).
 
     Args:
         path (str): the file to read.
@@ -994,11 +1003,24 @@ def load_portfolio(path):
         tuple[list, list[TaxBreak], dict]: the rows, the tax breaks and the other fields.
 
     Raises:
-        ValueError: if the file is not a valid portfolio file.
+        ValueError: if the file is not a valid portfolio file, or was saved by a newer version of the program.
     """
     try:
         with open(path, encoding="utf-8") as file:
             data = json.load(file)
+        version = data.get("format_version", 1)
+    except (OSError, AttributeError, ValueError) as error:
+        raise ValueError(f"This is not a valid portfolio file ({error}).")
+    if not isinstance(version, int) or version < 1:
+        raise ValueError(f"This is not a valid portfolio file (format_version {version!r}).")
+    if version > FILE_FORMAT_VERSION:
+        raise ValueError(f"This file was saved by a newer version of the program (file format {version}; this "
+                         f"program reads up to {FILE_FORMAT_VERSION}). Please update the program.")
+    while version < FILE_FORMAT_VERSION:
+        data = FILE_UPGRADES[version](data)
+        version += 1
+
+    try:
         rows = []
         for item in data["transactions"]:
             day = date.fromisoformat(item["date"])
