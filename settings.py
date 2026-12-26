@@ -57,7 +57,7 @@ class Settings:
     tax_rate: float = 0.25              # tax on the real gain
     refund_interest: float = 1.04       # tax authority simple interest: after K years a refund grows by (1 + 0.04*K)
     monthly_fee: float = 15             # broker fee in shekels at the end of every month
-    trade_fee_rate: float = 0.0008      # fee on every buy or sale: 0.08% of the stocks' value ...
+    trade_fee_rate: float = 0.0009      # fee on every buy or sale: 0.09% of the stocks' value ...
     min_trade_fee: float = 4.65         # ... but at least this many shekels per trade
     monthly_cpi: dict = field(default_factory=lambda: dict(ISRAEL_CPI))  # (year, month) -> factor, for the past;
     #                                     months missing from it use `inflation` (its first value if it is a list)

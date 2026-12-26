@@ -3,10 +3,11 @@ A window for portfolio mode (see portfolio.py): the investor enters his own hist
 and a future simulation.
 
 Left side, three tabs:
-    1. Transactions: buys, sells and withdrawals (a list, and a form to add / update / delete a row).
+    1. Transactions: buys, sells, deposits and withdrawals (a list, and a form to add / update / delete a row).
     2. Tax breaks: one per year, with the date the refund arrived (if it did).
     3. Today and future: today's price and the future yield of each stock held, and how many years to simulate.
-       The Run button is under the tabs, with Open, Save and Settings... (the model settings that usually stay
+       The Run button is under the tabs, with Open, Save, Load... (add the transactions of the broker's Excel files
+       that are not in the list yet, see broker_file.py) and Settings... (the model settings that usually stay
        as they are: inflation, tax, refund interest and broker fees; saved with the file).
 Right side: the results (today's summary, a table per stock, the yearly future values and a chart of the past
     and the future, with tick boxes for its lines: stocks, cash, total (the default) and an inflation deposit).
@@ -16,6 +17,7 @@ If a field is empty or invalid, a red message under it says what is wrong, and n
 Run with:  python portfolio_gui.py
 """
 
+import os
 import tkinter as tk
 from dataclasses import replace
 from datetime import date
@@ -28,12 +30,17 @@ from matplotlib.figure import Figure
 from tkcalendar import DateEntry
 
 import analysis as an
+import broker_file as bf
 import investment_comparison as ic  # only for the default years and yield (the same as the persons window)
 import portfolio as pf
 from rules import Rules, parse_number, parse_yield
 from settings import DEFAULT_FREE_MONTHS, Settings, max_years
 
-ROW_TYPES = ["Buy", "Sell", "Deposit", "Withdraw"]
+ROW_TYPES = ["Buy", "Sell", "Deposit", "Withdraw", "Interest"]
+CASH_TYPES = {kind.__name__: kind for kind in pf.CASH_ROWS}  # name -> class of the types with only an amount
+ROW_COLUMNS = [("Date", 90), ("Type", 70), ("Stock", 70), ("Shares", 70), ("Price (ag.)", 80), ("Fee paid", 60),
+               ("Amount", 90)]  # (heading, width) of a transactions table, see row_values
+MAX_UNKNOWN_SHOWN = 10  # Load: how many rows that were not understood are listed
 
 # The model settings the user can change in the Settings dialog:
 #     (key in the saved file, field of Settings, label, kind)
@@ -186,6 +193,22 @@ def money(value):
     return f"{sign}₪{abs(value):,.0f}"
 
 
+def row_values(row):
+    """
+    A transaction as the texts of a table line (the columns are ROW_COLUMNS).
+
+    Args:
+        row (Buy, Sell, Deposit, Withdraw or Interest): the row.
+
+    Returns:
+        tuple: one value per column.
+    """
+    if isinstance(row, pf.CASH_ROWS):
+        return row.date, type(row).__name__, "", "", "", "", f"{row.amount:,.2f}"
+    return (row.date, type(row).__name__, row.stock, f"{row.shares:g}", f"{row.price:,.2f}",
+            "yes" if row.fee_paid else "no", "")
+
+
 def parse_date(text, latest=None):
     """
     Read a date typed as YYYY-MM-DD.
@@ -224,7 +247,7 @@ class PortfolioApp:
         self.today = today or date.today()
         self.settings = Settings()   # the model settings (inflation, tax, fees): changed in the Settings dialog
         root.title("My portfolio")
-        self.rows = []          # Buy, Sell, Deposit and Withdraw rows, sorted by date (same date: in the order entered)
+        self.rows = []          # Buy, Sell, Deposit, ... rows, sorted by date (same date: in the order entered)
         self.tax_breaks = []    # TaxBreak rows, sorted by year
         self.price_vars = {}    # stock -> tk.StringVar with today's price (kept even if the stock is sold)
         self.yield_vars = {}    # stock -> tk.StringVar with the future yield
@@ -355,8 +378,7 @@ class PortfolioApp:
         self.error_label(account, "open_date", 1, 1)
         self.error_label(account, "free_months", 1, 3)
 
-        self.rows_tree = self.make_tree(tab, [("Date", 90), ("Type", 70), ("Stock", 70), ("Shares", 70),
-                                              ("Price (ag.)", 80), ("Fee paid", 60), ("Amount", 90)], height=10)
+        self.rows_tree = self.make_tree(tab, ROW_COLUMNS, height=10)
         self.rows_tree.bind("<<TreeviewSelect>>", lambda event: self.on_row_selected())
         self.history_errors = ttk.Label(tab, style="Error.TLabel", wraplength=520, justify="left")
         self.history_errors.pack(anchor="w", pady=(4, 0))
@@ -397,12 +419,12 @@ class PortfolioApp:
 
     def on_type_changed(self):
         """
-        Enable the fields that the chosen type uses (Deposit and Withdraw: only the amount) and disable the others.
+        Enable the fields that the chosen type uses (Deposit, Withdraw and Interest: only the amount) and disable the others.
 
         Returns:
             None
         """
-        cash_row = self.type_box.get() in ("Deposit", "Withdraw")
+        cash_row = self.type_box.get() in CASH_TYPES
         for name, entry in self.row_entries.items():
             uses_it = (name == "amount") == cash_row
             entry.config(state="normal" if uses_it else "disabled")
@@ -413,7 +435,7 @@ class PortfolioApp:
         Check the transaction form and show a red message under each wrong field.
 
         Returns:
-            Buy, Sell, Deposit, Withdraw or None: the row if every field is valid, otherwise None.
+            Buy, Sell, Deposit, Withdraw, Interest or None: the row if every field is valid, otherwise None.
         """
         problems, values = {}, {}
 
@@ -427,7 +449,9 @@ class PortfolioApp:
 
         kind = self.type_box.get()
         check("date", lambda text: parse_date(text, latest=self.today))
-        if kind in ("Deposit", "Withdraw"):
+        if kind == "Interest":
+            check("amount", parse_number)  # negative: interest paid on a debt
+        elif kind in CASH_TYPES:
             check("amount", lambda text: parse_number(text, minimum=0.01))
         else:
             check("stock", self.parse_stock)
@@ -437,9 +461,8 @@ class PortfolioApp:
         if problems:
             self.set_status("Please fix the transaction fields marked in red.", error=True)
             return None
-        if kind in ("Deposit", "Withdraw"):
-            row_class = pf.Deposit if kind == "Deposit" else pf.Withdraw
-            return row_class(values["date"], values["amount"])
+        if kind in CASH_TYPES:
+            return CASH_TYPES[kind](values["date"], values["amount"])
         row_class = pf.Buy if kind == "Buy" else pf.Sell
         return row_class(values["date"], values["stock"], values["shares"], values["price"], self.fee_var.get())
 
@@ -519,7 +542,7 @@ class PortfolioApp:
             entry.config(state="normal")
             entry.delete(0, "end")
             entry.config(state=state)
-        if isinstance(row, (pf.Deposit, pf.Withdraw)):
+        if isinstance(row, pf.CASH_ROWS):
             self.set_entry(self.row_entries["amount"], f"{row.amount:g}")
         else:
             self.set_entry(self.row_entries["stock"], row.stock)
@@ -714,7 +737,7 @@ class PortfolioApp:
 
     def build_buttons(self, parent):
         """
-        Create the Open, Save and Run buttons and the status line under the tabs.
+        Create the Open, Save, Load, Run and Settings buttons and the status line under the tabs.
 
         Args:
             parent (ttk.Frame): where to put them.
@@ -726,6 +749,7 @@ class PortfolioApp:
         buttons.pack(pady=(10, 0))
         ttk.Button(buttons, text="Open...", command=self.open_file).pack(side="left", padx=5)
         ttk.Button(buttons, text="Save...", command=self.save_file).pack(side="left", padx=5)
+        ttk.Button(buttons, text="Load...", command=self.load_files).pack(side="left", padx=5)
         ttk.Button(buttons, text="Run", command=self.on_run).pack(side="left", padx=5)
         ttk.Button(buttons, text="Settings...", command=self.open_settings).pack(side="left", padx=(25, 5))
         self.status = ttk.Label(parent, text="Enter your transactions, then fill tab 3 and press Run.",
@@ -754,8 +778,8 @@ class PortfolioApp:
         self.shared_info.config(
             text=f"Model settings (change them with Settings... under the tabs): inflation {inflation}, tax "
                  f"{settings.tax_rate:.0%}, refund interest {settings.refund_interest - 1:.1%} a year, broker fee "
-                 f"₪{settings.monthly_fee:g}/month (reduced by the trade fees paid that month, none during the free "
-                 f"months), trade fee {settings.trade_fee_rate:.2%} (at least ₪{settings.min_trade_fee:g}).")
+                 f"₪{settings.monthly_fee:g}/month (none during the free months), trade fee "
+                 f"{settings.trade_fee_rate:.2%} (at least ₪{settings.min_trade_fee:g}).")
         changed = changed_settings(settings)
         self.settings_note.config(text=f"Changed settings: {', '.join(changed)}." if changed else "")
 
@@ -880,12 +904,7 @@ class PortfolioApp:
         """
         self.rows_tree.delete(*self.rows_tree.get_children())
         for i, row in enumerate(self.rows):
-            if isinstance(row, (pf.Deposit, pf.Withdraw)):
-                values = (row.date, type(row).__name__, "", "", "", "", f"{row.amount:,.2f}")
-            else:
-                values = (row.date, type(row).__name__, row.stock, f"{row.shares:g}", f"{row.price:,.2f}",
-                          "yes" if row.fee_paid else "no", "")
-            self.rows_tree.insert("", "end", iid=str(i), values=values)
+            self.rows_tree.insert("", "end", iid=str(i), values=row_values(row))
 
         self.breaks_tree.delete(*self.breaks_tree.get_children())
         for i, tax_break in enumerate(self.tax_breaks):
@@ -1018,6 +1037,133 @@ class PortfolioApp:
             self.set_status(f"The file's model settings are not valid ({', '.join(labels)}); the defaults are used.",
                             error=True)
 
+    # ------------------------------ load the broker's files ------------------------------
+
+    def load_files(self, paths=None):
+        """
+        Read the broker's transactions files and show what is new in them (open_load_preview). Nothing changes until
+        the user presses Add there.
+
+        Args:
+            paths (list[str] or None): the .xlsx files (None: ask the user, who can choose several).
+
+        Returns:
+            tk.Toplevel or None: the preview dialog (None if no file was chosen or a file is not valid).
+        """
+        paths = paths or filedialog.askopenfilenames(title="The broker's transactions files",
+                                                     filetypes=[("Excel", "*.xlsx")])
+        if not paths:
+            return None
+        files = []
+        for path in paths:
+            try:
+                files.append(bf.read_broker_file(path))
+            except ValueError as error:
+                self.set_status(f"Nothing was loaded. {os.path.basename(path)}: {error}.", error=True)
+                return None
+        return self.open_load_preview(bf.combine_files(files))
+
+    def load_warnings(self, data):
+        """
+        What may be wrong with the loaded files.
+
+        Args:
+            data (bf.BrokerData): what was read from the files.
+
+        Returns:
+            list[str]: the warnings (empty if all is fine).
+        """
+        warnings = []
+        different = bf.fee_differences(data.trades, Rules(self.settings, self.today))
+        if different:
+            row, fee, calculated = different[-1]
+            warnings.append(f"The broker's fee is not the calculated one in {len(different)} trades, e.g. "
+                            f"{pf.describe(row)}: ₪{fee:,.2f}, calculated ₪{calculated:,.2f}. Check the trade fee in "
+                            f"Settings (now {self.settings.trade_fee_rate:.2%}).")
+        if data.unknown:
+            warnings.append(f"{len(data.unknown)} rows were not understood and are not loaded:")
+            warnings += data.unknown[:MAX_UNKNOWN_SHOWN]
+            if len(data.unknown) > MAX_UNKNOWN_SHOWN:
+                warnings.append(f"... and {len(data.unknown) - MAX_UNKNOWN_SHOWN} more.")
+        return warnings
+
+    def open_load_preview(self, data):
+        """
+        Show what will be added from the broker's files. Add changes the transactions list; Cancel changes nothing.
+
+        Args:
+            data (bf.BrokerData): what was read from the files.
+
+        Returns:
+            tk.Toplevel: the dialog (tests use it).
+        """
+        new, already, near = bf.compare_rows(self.rows, [row for row, fee in data.trades])
+        warnings = self.load_warnings(data)
+
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Load transactions")
+        dialog.transient(self.root)
+        frame = ttk.Frame(dialog, padding=15)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text=f"New transactions: {len(new)}. Already in your list: {already}.",
+                  style="Bold.TLabel").pack(anchor="w", pady=(0, 5))
+        if new:
+            tree = self.make_tree(frame, ROW_COLUMNS, height=min(len(new), 12))
+            for row in new:
+                tree.insert("", "end", values=row_values(row))
+
+        ticks = []  # one per near match: replace the existing row?
+        if near:
+            ttk.Label(frame, text="Possible duplicates: the same transaction on a close date. Tick = replace yours with "
+                                  "the broker's; no tick = keep yours and also add the broker's.",
+                      wraplength=520, justify="left").pack(anchor="w", pady=(10, 0))
+        for index, row in near:
+            ticks.append(tk.BooleanVar(value=True))
+            ttk.Checkbutton(frame, variable=ticks[-1], text=f"Yours: {pf.describe(self.rows[index])}. "
+                                                            f"Broker: {row.date}.").pack(anchor="w")
+        if warnings:
+            ttk.Label(frame, text="\n".join(warnings), style="Error.TLabel", wraplength=520,
+                      justify="left").pack(anchor="w", pady=(8, 0))
+
+        def add():
+            dialog.destroy()
+            replacements = [match for match, tick in zip(near, ticks) if tick.get()]
+            separate = [row for (index, row), tick in zip(near, ticks) if not tick.get()]
+            self.add_loaded_rows(new + separate, replacements)
+
+        buttons = ttk.Frame(frame)
+        buttons.pack(pady=(12, 0))
+        add_button = ttk.Button(buttons, text="Add", command=add)
+        add_button.pack(side="left", padx=5)
+        if not new and not near:
+            add_button.config(state="disabled")
+        ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="left", padx=5)
+        dialog.ticks, dialog.add = ticks, add
+        dialog.grab_set()  # the main window waits until the dialog is closed
+        return dialog
+
+    def add_loaded_rows(self, new, replacements):
+        """
+        Add the broker's rows to the transactions list.
+
+        Args:
+            new (list): the rows to add.
+            replacements (list[tuple[int, row]]): (index in self.rows, the row that replaces it).
+
+        Returns:
+            None
+        """
+        first_load = not self.rows
+        for index, row in replacements:
+            self.rows[index] = row
+        self.rows += new
+        self.rows.sort(key=lambda r: r.date)  # stable: the same date keeps the broker's order
+        if first_load and self.rows:
+            self.open_date.set_date(self.rows[0].date)  # like add_row: start with the account opened that day
+        self.refresh()
+        if str(self.status.cget("style")) != "Error.TLabel":  # keep a message about problems in the history
+            self.set_status(f"Added {len(new)} transactions, replaced {len(replacements)}. Press Save to keep them.")
+
     # ------------------------------ the results ------------------------------
 
     def build_results(self, frame):
@@ -1094,6 +1240,7 @@ class PortfolioApp:
         lines = [
             ("Deposited", money(state.deposited)),
             ("Withdrawn", money(state.withdrawn)),
+            ("Interest (received - paid)", money(state.interest)),
             ("Broker fees paid (from the cash account)", money(state.fees_paid)),
             ("No monthly fee until", str(state.free_until)),
             ("Cash in the account", money(state.cash)),

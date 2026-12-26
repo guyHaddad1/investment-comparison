@@ -29,7 +29,7 @@ def test_prices_are_in_agorot():
 # ---------------------------- model settings ----------------------------
 
 def test_settings_as_text():
-    assert list(pg.settings_to_texts(Settings()).values()) == ["1.03", "25", "4", "15", "0.08", "4.65"]
+    assert list(pg.settings_to_texts(Settings()).values()) == ["1.03", "25", "4", "15", "0.09", "4.65"]
 
 
 def test_settings_from_text():

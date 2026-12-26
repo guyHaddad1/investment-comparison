@@ -6,7 +6,7 @@ from datetime import date
 import pytest
 
 import portfolio as pf
-from portfolio import Buy, Deposit, Sell, TaxBreak, Withdraw
+from portfolio import Buy, Deposit, Interest, Sell, TaxBreak, Withdraw
 from rules import Rules
 from settings import Settings
 
@@ -50,10 +50,23 @@ def test_buy_may_overdraw_but_withdraw_may_not():
     assert st.cash == pytest.approx(want, abs=1e-9)
 
 
-def test_trade_fee_lowers_the_monthly_fee():
+def test_trade_fee_does_not_lower_the_monthly_fee():
     st = pf.run_history([Deposit(date(2024, 1, 10), 100), Buy(date(2024, 1, 13), "A", 5, 1000, True)], [],
                         rules(date(2024, 3, 15), trade_fees=True), date(2024, 1, 10), 0)
-    assert st.cash == pytest.approx(100 - 54.65 - 10.35 - 15)  # January's fee is 15 - 4.65
+    assert st.cash == pytest.approx(100 - 54.65 - 15 - 15)  # January pays the full fee, like February
+
+
+def test_interest_rows_replace_the_growth_of_a_past_debt():
+    """With the real interest known, a past debt doesn't also grow with inflation. In the future it does."""
+    today = date(2024, 3, 15)
+    rows = [Deposit(date(2024, 1, 10), 100), Buy(date(2024, 1, 11), "A", 11, 1000, False),
+            Interest(date(2024, 1, 31), -2.5), Interest(date(2024, 2, 29), 0.5)]
+    st = pf.run_history(rows, [], rules(today))
+    assert st.cash == pytest.approx(100 - 110 - 2.5 + 0.5)
+    assert st.interest == pytest.approx(-2) and st.deposited == 100
+    times, stocks, cash = pf.past_lines(st, rows, {"A": 1000}, rules(today))
+    assert cash[-1] == pytest.approx(st.cash)  # the chart agrees
+    assert pf.cash_at(1, st, [], rules(today)) == pytest.approx(st.cash * 1.1)
 
 
 # ---------------------------- the future ----------------------------
@@ -138,7 +151,7 @@ def test_errors():
     assert len(st.errors) == 4  # a future row, two breaks for 2022, a refund date in 2022, selling 6 of 5
 
 
-# ---------------------------- free months and the fee offset ----------------------------
+# ---------------------------- free months and trade fees ----------------------------
 
 BIG_DEPOSIT = [Deposit(date(2024, 1, 10), 100000)]
 
@@ -151,16 +164,15 @@ def test_free_months():
     assert st.fees_paid == pytest.approx(27 * 15)
 
 
-def test_trade_fees_offset_the_monthly_fee():
-    rows = BIG_DEPOSIT + [Buy(date(2026, 2, 3), "A", 1, 10000, True),     # fee 4.65 -> Feb pays 10.35
-                          Buy(date(2026, 3, 3), "A", 250, 10000, True),   # fee 20 -> Mar pays 0
-                          Buy(date(2026, 4, 3), "A", 1, 10000, False),    # no fee paid -> Apr pays 15
-                          Buy(date(2025, 6, 3), "A", 1, 10000, True)]     # a free month -> nothing
+def test_full_monthly_fee_in_months_with_trades():
+    """As in the broker's files: a month with trade fees still pays the full ₪15."""
+    rows = BIG_DEPOSIT + [Buy(date(2025, 6, 3), "A", 1, 10000, True),     # a free month
+                          Buy(date(2026, 2, 3), "A", 1, 10000, True),     # fee 4.65
+                          Sell(date(2026, 2, 20), "A", 1, 10000, True),   # fee 4.65
+                          Buy(date(2026, 3, 3), "A", 250, 10000, True),   # fee 20
+                          Buy(date(2026, 4, 3), "A", 1, 10000, False)]    # no fee paid
     st = pf.run_history(rows, [], rules(date(2026, 5, 31), trade_fees=True), date(2024, 1, 10), 24)
-    assert st.fees_paid == pytest.approx(15 + 10.35 + 0 + 15 + 15)
-    rows = BIG_DEPOSIT + [Buy(date(2026, 2, 3), "A", 1, 10000, True), Sell(date(2026, 2, 20), "A", 1, 10000, True)]
-    st = pf.run_history(rows, [], rules(date(2026, 2, 28), trade_fees=True), date(2024, 1, 10), 24)
-    assert st.fees_paid == pytest.approx(15 + 15 - 9.30)
+    assert st.fees_paid == pytest.approx(5 * 15)  # January to May 2026
 
 
 def test_add_months():
@@ -184,7 +196,7 @@ def test_future_free_months_then_full_fee():
 def test_save_and_load(tmp_path):
     path = tmp_path / "portfolio.json"
     rows = [Deposit(date(2020, 1, 1), 600), Buy(date(2020, 1, 1), "A", 5, 10000, False),
-            Withdraw(date(2021, 2, 1), 7.5)]
+            Withdraw(date(2021, 2, 1), 7.5), Interest(date(2021, 3, 1), -2.4)]
     breaks = [TaxBreak(2022, 5, date(2023, 6, 1)), TaxBreak(2023, 9)]
     pf.save_portfolio(path, rows, breaks, {"years": "5"})
     assert pf.load_portfolio(path) == (rows, breaks, {"years": "5"})

@@ -4,6 +4,7 @@ Portfolio mode: simulate a real investor's own history and future.
 The investor enters what he really did:
     The day the trading account was opened, and how many free months (no monthly fee) he got.
     Deposit / Withdraw rows: date and amount of cash put into / taken out of the cash account.
+    Interest rows: date and amount the broker added to the cash account (negative: interest he took on a debt).
     Buy / Sell rows: date, stock ID, number of shares, price per share (in agorot, 1/100 shekel;
         every other amount is in shekels), and whether he paid the trade fee.
     Tax breaks: year Y, amount X, and the date the refund arrived (no date = not received).
@@ -14,9 +15,10 @@ Rules:
       A withdraw takes cash out and can't take more than there is.
     - The monthly broker fee is taken from the cash account on the last day of every month, from the month the
       account was opened on (in the past and in the future). There is no fee until FREE_MONTHS months after the
-      opening day. After that, month K's fee = max(MONTHLY_FEE - buy and sell fees paid in month K, 0).
+      opening day. After that, every month pays the full MONTHLY_FEE (also a month with trade fees).
       The balance may go negative (because of buys or fees); a negative balance grows with inflation, like a loan.
-      Positive cash earns nothing.
+      If there are Interest rows, the past uses them instead: the real interest, and a past debt doesn't also grow.
+      Positive cash earns nothing (except Interest rows).
     - Selling is FIFO: the oldest purchase of that stock is sold first. Each purchase (lot) is taxed with its own cost
       (buy fee included) and the inflation since its date (same tax rule as investment_comparison.py).
     - A tax break of X for year Y gives back min(X, the tax paid on sales during Y). It is adjusted for inflation and
@@ -93,6 +95,16 @@ class Withdraw:
 
 
 @dataclass
+class Interest:
+    """Interest of the cash account: `amount` shekels on `date` (negative: interest the investor paid on a debt)."""
+    date: date
+    amount: float
+
+
+CASH_ROWS = (Deposit, Withdraw, Interest)  # the rows with only a date and an amount
+
+
+@dataclass
 class TaxBreak:
     """A tax break of `amount` shekels for calendar year `year`, refunded on `refund_date` (None = not received)."""
     year: int
@@ -105,13 +117,14 @@ def describe(row):
     A short text that names a row, used in error messages.
 
     Args:
-        row (Buy, Sell, Deposit, Withdraw or TaxBreak): the row.
+        row (Buy, Sell, Deposit, Withdraw, Interest or TaxBreak): the row.
 
     Returns:
         str: e.g. "Sell of 10 AAPL on 2024-03-01".
     """
-    if isinstance(row, (Deposit, Withdraw)):
-        return f"{type(row).__name__} of ₪{row.amount:,.2f} on {row.date}"
+    if isinstance(row, CASH_ROWS):
+        sign = "-" if row.amount < 0 else ""
+        return f"{type(row).__name__} of {sign}₪{abs(row.amount):,.2f} on {row.date}"
     if isinstance(row, TaxBreak):
         return f"Tax break for {row.year}"
     kind = "Buy" if isinstance(row, Buy) else "Sell"
@@ -206,6 +219,24 @@ def grow_cash(cash, t_from, t_to, rules):
     return cash
 
 
+def grow_past_cash(state, cash, t_from, t_to, rules):
+    """
+    Like grow_cash, for the past: if the history has Interest rows, they are the real interest on a debt, so the
+    balance doesn't also grow with inflation.
+
+    Args:
+        state (State): the account.
+        cash (float): the balance at t_from.
+        t_from (float): start time in years from today.
+        t_to (float): end time in years from today (>= t_from, <= 0).
+        rules (Rules): the model rules.
+
+    Returns:
+        float: the balance at t_to.
+    """
+    return cash if state.has_interest_rows else grow_cash(cash, t_from, t_to, rules)
+
+
 # ---------------------------- lots and sales ----------------------------
 
 @dataclass
@@ -292,10 +323,11 @@ class State:
     cash: float = 0.0                                   # the cash account today (may be negative)
     deposited: float = 0.0                              # money deposited by the investor
     withdrawn: float = 0.0                              # cash taken out
+    interest: float = 0.0                               # the sum of the Interest rows (may be negative)
+    has_interest_rows: bool = False                     # real interest is known: see grow_past_cash
     fees_paid: float = 0.0                              # monthly broker fees taken from the cash account
     opened_on: date = None                              # the account was opened (None: no monthly fees at all)
     free_until: date = None                             # no monthly fee before this day
-    trade_fees_by_month: dict = field(default_factory=dict)  # (year, month) -> buy and sell fees paid
     tax_by_year: dict = field(default_factory=dict)     # tax paid on sales, per calendar year
     refunds_received: list = field(default_factory=list)  # (year, date, shekels paid)
     pending_refunds: list = field(default_factory=list)   # (year, base, t_year_end, t_paid, date): after today
@@ -310,7 +342,7 @@ def check_rows(rows, tax_breaks, today, opened_on):
     opened, one tax break per year, and refund dates after the end of their tax year.
 
     Args:
-        rows (list): Buy, Sell, Deposit and Withdraw rows.
+        rows (list): Buy, Sell, Deposit, Withdraw and Interest rows.
         tax_breaks (list[TaxBreak]): the tax breaks.
         today (date): today's date.
         opened_on (date or None): the day the account was opened (None: not checked).
@@ -338,22 +370,6 @@ def check_rows(rows, tax_breaks, today, opened_on):
     return errors
 
 
-def add_trade_fee(state, day, fee):
-    """
-    Remember a trade fee paid on `day` (it reduces that month's broker fee).
-
-    Args:
-        state (State): the account (changed in place).
-        day (date): the day of the trade.
-        fee (float): the fee paid in shekels.
-
-    Returns:
-        None
-    """
-    month = (day.year, day.month)
-    state.trade_fees_by_month[month] = state.trade_fees_by_month.get(month, 0) + fee
-
-
 def run_history(rows, tax_breaks, rules, opened_on=None, free_months=0):
     """
     Go over the history in date order and build the account as it is today. A row that can't be done (selling more
@@ -361,11 +377,11 @@ def run_history(rows, tax_breaks, rules, opened_on=None, free_months=0):
     cash account negative.
 
     Order: by date; on the same date, refunds first (so a buy that day can use them), then the rows in the order the
-    user entered them, then the monthly fee (it is taken at the end of the day, so it knows all the trade fees of its
-    month). Between events, a negative cash balance grows with inflation.
+    user entered them, then the monthly fee (it is taken at the end of the day). Between events, a negative cash balance
+    grows with inflation (see grow_past_cash).
 
     Args:
-        rows (list): Buy, Sell, Deposit and Withdraw rows, in the order the user entered them.
+        rows (list): Buy, Sell, Deposit, Withdraw and Interest rows, in the order the user entered them.
         tax_breaks (list[TaxBreak]): the tax breaks.
         rules (Rules): the model rules (settings, today's date, years simulated).
         opened_on (date or None): the day the trading account was opened; the monthly fees start that month
@@ -377,6 +393,7 @@ def run_history(rows, tax_breaks, rules, opened_on=None, free_months=0):
     """
     today = rules.today
     state = State(errors=check_rows(rows, tax_breaks, today, opened_on))
+    state.has_interest_rows = any(isinstance(row, Interest) for row in rows)
 
     # Events: (date, 0 for a refund / 1 for a row / 2 for the monthly fee, entry order, the item)
     events = [(row.date, 1, i, row) for i, row in enumerate(rows) if row.date <= today]
@@ -397,7 +414,7 @@ def run_history(rows, tax_breaks, rules, opened_on=None, free_months=0):
             state.pending_refunds.append((item.year, refund, year_end(item.year, today), t, day))  # in the future
             continue
         if t_last is not None:
-            state.cash = grow_cash(state.cash, t_last, t, rules)
+            state.cash = grow_past_cash(state, state.cash, t_last, t, rules)
         t_last = t
 
         if isinstance(item, TaxBreak):
@@ -407,19 +424,21 @@ def run_history(rows, tax_breaks, rules, opened_on=None, free_months=0):
                 state.cash += paid
                 state.refunds_received.append((item.year, day, paid))
         elif item == "fee":
-            fee = rules.monthly_fee(day, state.free_until, state.trade_fees_by_month.get((day.year, day.month), 0))
+            fee = rules.monthly_fee(day, state.free_until)
             state.cash -= fee
             state.fees_paid += fee
         elif isinstance(item, Deposit):
             state.cash += item.amount
             state.deposited += item.amount
+        elif isinstance(item, Interest):
+            state.cash += item.amount
+            state.interest += item.amount
         elif isinstance(item, Buy):
             value = shares_value(item.shares, item.price)
             fee = rules.trade_fee(value) if item.fee_paid else 0
             cost = value + fee
             state.cash -= cost  # may make the cash account negative
             state.lots.append(Lot(item.stock, item.shares, cost, t))
-            add_trade_fee(state, day, fee)
         elif isinstance(item, Sell):
             held = shares_held(state.lots, item.stock)
             if item.shares > held + 1e-9:
@@ -432,7 +451,6 @@ def run_history(rows, tax_breaks, rules, opened_on=None, free_months=0):
             cash, tax = sell_lot_parts(parts, fee, rules)
             state.cash += cash
             state.sales.append((item.stock, t, value, fee, tax))
-            add_trade_fee(state, day, fee)
             state.tax_by_year[day.year] = state.tax_by_year.get(day.year, 0) + tax
         elif isinstance(item, Withdraw):
             if item.amount > state.cash + 1e-9:
@@ -445,7 +463,7 @@ def run_history(rows, tax_breaks, rules, opened_on=None, free_months=0):
         state.snapshots.append((t, state.cash, [replace(lot) for lot in state.lots]))
 
     if t_last is not None:
-        state.cash = grow_cash(state.cash, t_last, 0, rules)  # until today
+        state.cash = grow_past_cash(state, state.cash, t_last, 0, rules)  # until today
     return state
 
 
@@ -575,8 +593,8 @@ def money_at(t, state, prices_today, yields, fee_times, rules):
 
 def future_fee_times(state, rules):
     """
-    The month ends after today (up to `years` years) and the monthly fee taken on each. There are no trades in the
-    future, so the fee is the full MONTHLY_FEE once the free months are over.
+    The month ends after today (up to `years` years) and the monthly fee taken on each: 0
+    until the free months are over, and then the full MONTHLY_FEE.
 
     Args:
         state (State): the account today (no fees if it has no opening date).
@@ -589,7 +607,7 @@ def future_fee_times(state, rules):
         return []
     today, years = rules.today, rules.years
     last_day = date(today.year + years + 1, 1, 1)
-    fees = [(years_from_today(day, today), rules.monthly_fee(day, state.free_until, 0))
+    fees = [(years_from_today(day, today), rules.monthly_fee(day, state.free_until))
             for day in month_ends(today, last_day)]
     return [(t, fee) for t, fee in fees if 0 < t <= years]
 
@@ -631,7 +649,7 @@ def known_prices(rows, prices_today, today):
     The prices the model knows for each stock: the price of every buy and sell up to today, and today's price.
 
     Args:
-        rows (list): Buy, Sell, Deposit and Withdraw rows.
+        rows (list): Buy, Sell, Deposit, Withdraw and Interest rows.
         prices_today (dict[str, float]): today's price per share of every stock held (agorot).
         today (date): today's date.
 
@@ -677,7 +695,7 @@ def past_lines(state, rows, prices_today, rules):
 
     Args:
         state (State): the account today (with its snapshots).
-        rows (list): Buy, Sell, Deposit and Withdraw rows.
+        rows (list): Buy, Sell, Deposit, Withdraw and Interest rows.
         prices_today (dict[str, float]): today's price per share of every stock held (agorot).
         rules (Rules): the model rules (settings, today's date, years simulated).
 
@@ -697,7 +715,7 @@ def past_lines(state, rows, prices_today, rules):
     stocks_values, cash_values = [], []
     for t in times:
         t_snapshot, cash, lots = state.snapshots[bisect.bisect_right(snapshot_times, t) - 1]
-        cash_values.append(grow_cash(cash, t_snapshot, t, rules))
+        cash_values.append(grow_past_cash(state, cash, t_snapshot, t, rules))
         stocks = 0.0
         for stock in {lot.stock for lot in lots}:
             stock_lots = [lot for lot in lots if lot.stock == stock]
@@ -714,7 +732,7 @@ def chart_lines(state, rows, prices_today, yields, rules):
 
     Args:
         state (State): the account today (with its snapshots).
-        rows (list): Buy, Sell, Deposit and Withdraw rows.
+        rows (list): Buy, Sell, Deposit, Withdraw and Interest rows.
         prices_today (dict[str, float]): today's price per share of every stock held (agorot).
         yields (dict[str, float or list[float]]): yearly growth factor (or one per year) per stock held.
         rules (Rules): the model rules; rules.years is how many years to simulate.
@@ -794,9 +812,10 @@ def draw_portfolio_chart(ax, times, lines, shown, today):
 # The version of the saved file format. Raise it whenever the meaning of a saved field changes, and add a function to
 # FILE_UPGRADES that turns a file of the previous version into the new one, so older files still open correctly.
 # Version 1: share prices in agorot, other amounts in shekels, model settings under settings["model"].
+# Version 2: transactions may also be of type "Interest" (a version 1 file is also a valid version 2 file).
 # (Files saved before versions existed have no "format_version" and are read as version 1.)
-FILE_FORMAT_VERSION = 1
-FILE_UPGRADES = {}  # version -> function(data) that returns the data in version + 1
+FILE_FORMAT_VERSION = 2
+FILE_UPGRADES = {1: lambda data: data}  # version -> function(data) that returns the data in version + 1
 
 
 def save_portfolio(path, rows, tax_breaks, settings):
@@ -806,7 +825,7 @@ def save_portfolio(path, rows, tax_breaks, settings):
 
     Args:
         path (str): the file to write.
-        rows (list): Buy, Sell, Deposit and Withdraw rows.
+        rows (list): Buy, Sell, Deposit, Withdraw and Interest rows.
         tax_breaks (list[TaxBreak]): the tax breaks.
         settings (dict): other fields to keep (e.g. today's prices and yields as text).
 
@@ -815,7 +834,7 @@ def save_portfolio(path, rows, tax_breaks, settings):
     """
     data = {"format_version": FILE_FORMAT_VERSION, "transactions": [], "tax_breaks": [], "settings": settings}
     for row in rows:
-        if isinstance(row, (Deposit, Withdraw)):
+        if isinstance(row, CASH_ROWS):
             data["transactions"].append({"type": type(row).__name__, "date": row.date.isoformat(),
                                          "amount": row.amount})
         else:
@@ -861,9 +880,9 @@ def load_portfolio(path):
         rows = []
         for item in data["transactions"]:
             day = date.fromisoformat(item["date"])
-            if item["type"] in ("Deposit", "Withdraw"):
-                kind = Deposit if item["type"] == "Deposit" else Withdraw
-                rows.append(kind(day, float(item["amount"])))
+            cash_kinds = {kind.__name__: kind for kind in CASH_ROWS}
+            if item["type"] in cash_kinds:
+                rows.append(cash_kinds[item["type"]](day, float(item["amount"])))
             else:
                 kind = Buy if item["type"] == "Buy" else Sell
                 rows.append(kind(day, item["stock"], float(item["shares"]), float(item["price"]),

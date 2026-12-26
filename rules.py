@@ -153,7 +153,7 @@ def stocks_bought_with(cash, settings):
     Returns:
         float: shekel value of the stocks bought (0 if the cash doesn't even cover the minimum fee).
     """
-    stocks = cash / (1 + settings.trade_fee_rate)  # if the fee is the 0.08%
+    stocks = cash / (1 + settings.trade_fee_rate)  # if the fee is the percentage
     if settings.trade_fee_rate * stocks >= settings.min_trade_fee:
         return stocks
     return max(cash - settings.min_trade_fee, 0)   # otherwise the fee is the minimum
@@ -302,19 +302,18 @@ class Rules:
         interest_rate = self.settings.refund_interest - 1
         return base * self.inflation_between(t_year_end, t_paid) * (1 + interest_rate * waited)
 
-    def monthly_fee(self, month_end, free_until, trade_fees_in_month):
+    def monthly_fee(self, month_end, free_until):
         """
-        The broker fee taken at the end of a month: nothing during the free months, otherwise the monthly fee reduced
-        by the trade fees paid that month: max(monthly_fee - trade fees, 0).
+        The broker fee taken at the end of a month: nothing during the free months, otherwise the full monthly fee
+        (trade fees don't lower it, as the broker's files show).
 
         Args:
             month_end (date): the last day of the month.
             free_until (date): the day the free months end.
-            trade_fees_in_month (float): buy and sell fees paid during that calendar month.
 
         Returns:
             float: the fee in shekels.
         """
         if month_end < free_until:
             return 0
-        return max(self.settings.monthly_fee - trade_fees_in_month, 0)
+        return self.settings.monthly_fee

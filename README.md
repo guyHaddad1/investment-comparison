@@ -32,6 +32,12 @@ python -m venv .venv
 In portfolio mode, **Save** / **Open** keep your portfolio in a JSON file, and **Settings...** changes the model
 settings (inflation for the future, tax rate, refund interest, broker fees); they are saved with the file.
 
+## Adding new transactions
+
+Export the transactions table (טבלת תנועות) from the broker's site as an Excel file, press **Load...** and choose it
+(several files at once is fine). A preview shows what is new; **Add** adds it to your list. Transactions that are
+already there are skipped, so the files' dates may overlap. Then press **Save**.
+
 ## Monthly update: inflation
 
 Past inflation comes from Israel's monthly consumer price index in `israel_cpi.csv`. The Central Bureau of
@@ -60,6 +66,7 @@ In PyCharm: set **Settings → Tools → Python Integrated Tools → Default tes
 | `portfolio.py` | Portfolio mode model: the history, the cash account, fees, FIFO sales, refunds, the future, the chart, saving |
 | `portfolio_gui.py` | The portfolio window (and the Settings dialog) |
 | `analysis.py` | Suggestions, the yearly return and the inflation-deposit comparison |
+| `broker_file.py` | Reads the broker's Excel files and finds the transactions that are not in the portfolio yet |
 | `settings.py` | The model settings (`Settings`: inflation, tax, refund interest, fees, the CPI table) and their defaults |
 | `rules.py` | The rules both modes share (trade fee, tax on a sale, growth, input checks) and `Rules` for portfolio mode |
 | `investment_comparison.py` | The 5 persons model |

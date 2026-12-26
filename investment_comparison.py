@@ -277,7 +277,7 @@ def person5_share_sold(refund, yields, inflation):
     Share of the original investment Person 5 sells at t = 1, so that the tax on it is exactly `refund`. Selling share
     s, with V = value, C = cost and I = inflation since bought:
         tax(s) = SETTINGS.tax_rate * (s*V - trade_fee(s*V, SETTINGS) - s*C*I)
-    The fee is either the 0.08% or the minimum, so we try the 0.08% first.
+    The fee is either the percentage or the minimum, so we try the percentage first.
 
     Args:
         refund (float): the tax discount in shekels (the tax the sold part must pay).
@@ -293,7 +293,7 @@ def person5_share_sold(refund, yields, inflation):
     if refund >= full_tax:
         return 1
     value, cost, inflation_since_bought = original_holding(1, FIRST_SALE, yields, inflation)
-    # Fee = 0.08%:  tax(s) = SETTINGS.tax_rate * s * (V*(1 - rate) - C*I)
+    # Fee = the percentage:  tax(s) = SETTINGS.tax_rate * s * (V*(1 - rate) - C*I)
     share = refund / (SETTINGS.tax_rate * (value * (1 - SETTINGS.trade_fee_rate) - cost * inflation_since_bought))
     if SETTINGS.trade_fee_rate * share * value >= SETTINGS.min_trade_fee:
         return share

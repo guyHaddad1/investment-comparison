@@ -70,7 +70,7 @@ When part of a holding is sold, each shekel sold carries the **same proportion o
 
 ## Trade fees (buy and sell)
 
-- Every buy and every sale of stocks worth X costs `trade_fee(X) = max(trade_fee_rate * X, min_trade_fee)` (defaults 0.08% and ₪4.65). Same rule for buying and selling. The minimum applies to trades below ₪5,812.50.
+- Every buy and every sale of stocks worth X costs `trade_fee(X) = max(trade_fee_rate * X, min_trade_fee)` (defaults 0.09%, as the broker's files show, and ₪4.65). Same rule for buying and selling. The minimum applies to trades below ₪5,166.67.
 - **Sell fee:** paid from the sale proceeds. Each sale: value V → pay `trade_fee(V)` → pay the tax → cash left.
 - **Buy fee:** paid from the cash being invested, so you buy fewer stocks: cash M buys stocks worth X where `X + trade_fee(X) = M` (`stocks_bought_with`).
 - **Tax:** both fees are deductible. The sell fee is subtracted from the sale value and the buy fee is part of the cost (so it's inflation-adjusted too).
@@ -113,7 +113,7 @@ Each person is a function `personN(t, yields, inflation)` that returns **the mon
 ### Person 5: "smart" partial withdrawal
 - Like Person 4, but at `t = 1` he sells **only the share needed to use the whole tax break**: the share `s` whose tax (after its sell fee) is exactly the discount. 0 if `full_tax = 0`, 1 if the break covers the full tax.
   - Without trade fees this is `s = discount / full_tax`.
-  - With trade fees, because of the minimum, the fee isn't proportional to `s`. `person5_share_sold` solves `tax_rate * (s*V - trade_fee(s*V) - s*C*I) = discount` in two cases: first assuming the fee is the 0.08%, and if that trade would be under ₪5,812.50, assuming the fee is the minimum.
+  - With trade fees, because of the minimum, the fee isn't proportional to `s`. `person5_share_sold` solves `tax_rate * (s*V - trade_fee(s*V) - s*C*I) = discount` in two cases: first assuming the fee is the percentage, and if that fee would be under the minimum, assuming the fee is the minimum.
 - The tax on the sold share equals the discount, so all the tax he pays later comes back as the refund (with the same delay and interest as Person 4).
 - He reinvests `s * value - sell_fee - discount`, as a new holding from `t = 1`.
 - The **unsold share** keeps its original cost (`(1 - share_sold) * INITIAL_INVESTMENT`) and its inflation clock from `t = -K`. It's taxed only at the end, like Person 2.
@@ -125,7 +125,7 @@ Each person is a function `personN(t, yields, inflation)` that returns **the mon
 ## Settings and user input
 
 The settings are in two groups:
-- **Model settings**, the same for every investor using the tool: a frozen dataclass `Settings` in `settings.py` with `inflation` (1.03, or a list per year), `tax_rate` (0.25), `refund_interest` (1.04), `monthly_fee` (15), `trade_fee_rate` (0.0008), `min_trade_fee` (4.65) and `monthly_cpi` (the table from `israel_cpi.csv`). **The defaults live only there.** A changed copy is made with `dataclasses.replace(settings, ...)` or `Settings(tax_rate=0.3, ...)`; nothing changes a setting in place. `settings.py` also has `max_years(settings)`, `DEFAULT_FREE_MONTHS = 24` (portfolio mode), `load_monthly_cpi` and `ISRAEL_CPI`.
+- **Model settings**, the same for every investor using the tool: a frozen dataclass `Settings` in `settings.py` with `inflation` (1.03, or a list per year), `tax_rate` (0.25), `refund_interest` (1.04), `monthly_fee` (15), `trade_fee_rate` (0.0009), `min_trade_fee` (4.65) and `monthly_cpi` (the table from `israel_cpi.csv`). **The defaults live only there.** A changed copy is made with `dataclasses.replace(settings, ...)` or `Settings(tax_rate=0.3, ...)`; nothing changes a setting in place. `settings.py` also has `max_years(settings)`, `DEFAULT_FREE_MONTHS = 24` (portfolio mode), `load_monthly_cpi` and `ISRAEL_CPI`.
   - The persons script uses one module value `SETTINGS = Settings()` (tests replace it), plus `REFUND_DELAY_MONTHS` (persons only).
   - Portfolio mode passes a **`Rules`** object (`rules.py`) to every calculation instead: `Rules(settings, today, years)`, with `trade_fee`, `tax_on_sale`, `sell_together`, `inflation_between`, `refund_paid` and `monthly_fee`. The window keeps its own `self.settings` (the Settings dialog) and builds a `Rules` for each run.
   - `rules.py` (no GUI): `per_year_list`, `growth_between`, `parse_number`, `parse_yield`, and `trade_fee(value, settings)`, `stocks_bought_with(cash, settings)`, `tax_on_sale(..., settings)`, `sell_together(holdings, settings)` (used by the persons and by `Rules`), and `DAYS_PER_YEAR`.
@@ -210,7 +210,7 @@ Other checks:
 - K = 3, `VALUE_TODAY = 5832` (= 1000 × 1.8³), break 175 → year 1: P1 = P2 = 8,239, P3 = P4 = P5 = 8,414; year 5: 57,451 / 83,186 / 69,327 / 69,049 / 83,164.
 - Same with `TAX_BREAK = 10**9` → year 5: 57,451 / 83,186 / 86,492 / 82,906 / 82,906.
 
-With trade fees on (0.08%, min ₪4.65; same defaults, `monthly_fee = 0`; at these amounts the ₪4.65 minimum applies to every trade):
+With trade fees on (0.08%, the default when this table was made; min ₪4.65; same defaults, `monthly_fee = 0`; at these amounts the ₪4.65 minimum applies to every trade):
 
 | Year | P1 | P2 | P3 | P4 | P5 |
 |---|---|---|---|---|---|
@@ -237,11 +237,22 @@ A second, real-world mode: the investor enters **his own history** instead of co
 - **Trading account** (top of tab 1): the date the account was **opened** (set to the first row's date when the first row is added; the user can change it) and the number of **free months** (default `DEFAULT_FREE_MONTHS = 24`, in `settings.py`).
 - **Transactions** (calendar dates, picked from a drop-down calendar):
   - **Deposit / Withdraw**: an amount of cash put into / taken out of the cash account.
-  - **Buy / Sell**: stock ID, number of shares, price per share **in agorot** (1/100 shekel, like the Tel Aviv Stock Exchange), and whether he paid the trade fee (ticked → `trade_fee(shares × price / 100)`, i.e. 0.08% with a ₪4.65 minimum; unticked → 0).
-  - **Saved file format version:** every saved file has `"format_version"` (`pf.FILE_FORMAT_VERSION`, now 1: prices in agorot, other amounts in shekels, model settings in `settings["model"]`). A file without it (saved before versions existed) is read as version 1. When the meaning of a saved field changes: raise the version and add a function to `pf.FILE_UPGRADES` (`version -> data in version + 1`), so older files are upgraded on Open. A file from a newer version is refused with a clear message.
+  - **Interest**: the interest the broker added to the cash account (negative: interest he took on a negative balance).
+  - **Buy / Sell**: stock ID, number of shares, price per share **in agorot** (1/100 shekel, like the Tel Aviv Stock Exchange), and whether he paid the trade fee (ticked → `trade_fee(shares × price / 100)`, i.e. 0.09% with a ₪4.65 minimum; unticked → 0).
+  - **Saved file format version:** every saved file has `"format_version"` (`pf.FILE_FORMAT_VERSION`, now 2. Version 1: prices in agorot, other amounts in shekels, model settings in `settings["model"]`; version 2 added the Interest rows). A file without it (saved before versions existed) is read as version 1. When the meaning of a saved field changes: raise the version and add a function to `pf.FILE_UPGRADES` (`version -> data in version + 1`), so older files are upgraded on Open. A file from a newer version is refused with a clear message.
   - **Share prices are the only amounts in agorot** (Buy/Sell prices, today's price in tab 3, and in the saved file); every other amount (deposits, costs, values, fees, tax, cash) is in shekels. `pf.shares_value(shares, price)` = `shares × price / AGOROT_PER_SHEKEL` (100) is the only place a price becomes shekels. Older files are not converted: their prices are read as agorot. (The tests type prices in agorot too.)
 - **Tax breaks**: year Y, amount X, and the date the refund arrived or will arrive (optional: no date = not received). One per year.
 - **Today and future**: today's price of every stock held, a yearly growth factor per stock (one number or one per year; the default is `YIELD`), and how many years to simulate.
+
+### Loading the broker's files (the Load... button, `broker_file.py`)
+- Reads the broker's transactions table (טבלת תנועות, `.xlsx`; one or several files) and **adds** what is missing to the list. Open replaces everything; Load only adds. Nothing is saved until the user presses Save.
+- The columns are found by their headers. The file is from the newest row to the oldest, so it is read from the end: rows of the same day keep the broker's order. The stock ID is the text after the last comma of the stock's name.
+- **By action:** קניה... / מכירה... → Buy / Sell ("fee paid" = the file's fee is above 0; the amount of the fee is still calculated); העברה מזומן בשח → Deposit, or Withdraw if negative (assumed: no file with a withdrawal was seen yet); דמי טפול (monthly fee) → skipped, the model calculates it; ריבית (interest) → Interest, positive or negative; הפקדה / משיכה with ₪0 → skipped (tax bookkeeping, **not** cash). Anything else, or a foreign currency, is listed in red and not loaded.
+- **Duplicates:** a row with the same type, date and amount (or stock, shares and price) as one in the list is skipped ("fee paid" is not compared). Rows are counted: two identical trades in one file are both kept, but the same trade in two overlapping files is taken once.
+- **Near matches:** the same transaction up to 10 days apart, when the row in the list has no exact match in the files. The preview asks: replace mine (ticked) or add as another transaction.
+- **Fee check:** if the file's fee differs by more than ₪0.05 from the calculated one, the preview says so (the trade fee in Settings may be wrong).
+- Adding to an empty list sets the account's opening date to the first row's date.
+- Code: `read_broker_file`, `combine_files`, `compare_rows`, `fee_differences` (no GUI) and `PortfolioApp.load_files`, `open_load_preview`, `add_loaded_rows`.
 
 ### Model settings (the Settings... button)
 - The shared model settings usually stay as they are, so they are not in a tab: **Settings...** (next to Open / Save / Run) opens a dialog with inflation (one factor or one per year), tax rate (%), refund interest (% a year), monthly broker fee (₪), trade fee (%) and minimum trade fee (₪).
@@ -263,10 +274,11 @@ A second, real-world mode: the investor enters **his own history** instead of co
 
 ### Rules
 - **The cash account:** everything goes through it. A **deposit** adds to it. A **buy** is paid from it (price + buy fee), **even if that makes it negative**. A **sale** (after the sell fee and the tax) and a **refund** are added to it. A **withdraw** can't take more than the cash there.
+- **Interest rows** are added to the cash account (they are not deposits, so they count as profit). If the history has any, they are the real interest, so a **past** negative balance doesn't also grow with inflation (`grow_past_cash`). Without them, and always in the future, it does.
 - **Monthly broker fee:** taken from the cash account on the **last day of every month**, from the month the account was opened, in the past and in the future. Buys and fees can make the balance **negative** (a withdraw can't); a negative balance grows with inflation (like a loan), positive cash earns nothing.
   - **Free months:** no fee on a month end before `opened_on + N months` (same day of the month, e.g. Jan 31 + 1 month = Feb 29). Example: opened 2024-01-10, N = 24 → Dec 31, 2025 is free, Jan 31, 2026 is the first fee.
-  - **Trade fees count toward it:** month K's fee = `max(monthly_fee − (buy fees + sell fees paid in month K), 0)`. Only fees actually paid ("fee paid" ticked) count. The fee is the last event of its day, so all the month's trades are counted.
-  - In the future there are no trades, so every month after the free period pays the full fee (the hypothetical cash-out sale doesn't reduce it).
+  - **Trade fees don't lower it:** every month after the free period pays the full fee. (Until 2026-12-26 the model subtracted the month's trade fees; the broker's files show the full ₪15 in April and September 2025, which had trades.)
+  - The same rule is used in the future.
 - **FIFO:** a sale takes the oldest purchases (lots) of that stock first. A lot sold in part keeps the rest of its shares and the matching part of its cost. Each lot is taxed with the same tax rule as before: its own cost (buy fee included) and the inflation since its date. All lots of one sale are one trade: one fee, split by value.
 - **Tax break:** refund = `min(X, capital-gains tax paid on sales during calendar year Y)`. It's adjusted for inflation plus simple interest (`refund_interest`) **from Dec 31 of Y** until it arrives, and then added to the account cash. The refund date must be after Dec 31 of Y. A refund date after today is "expected": it's counted in the future simulation when it arrives.
 - **Order:** by date. On the same date, refunds come first (a buy that day can use them), then the rows in the order the user entered them, then the monthly fee (end of the day).
@@ -287,12 +299,13 @@ A second, real-world mode: the investor enters **his own history** instead of co
 - How the past is computed: `run_history` keeps a snapshot (time, cash, lots) after every event. At every event and every month end, the last snapshot is used; the cash grows with `grow_cash` (a debt grows with inflation) and every stock is valued with `cash_out_stock` at the estimated price. The future part (one point per month) uses `cash_at` and `money_at`.
 
 ### Code
-- `portfolio.py`: the rows (`Buy`, `Sell`, `Deposit`, `Withdraw`, `TaxBreak`), `Lot`, `State`; `shares_value`, `years_from_today`, `year_end`; `month_ends`, `add_months`, `grow_cash`, `add_trade_fee` (the cash account and the fees); `take_fifo`, `sell_lot_parts`; `check_rows`, `run_history` (the history → `State`); `summary_today`, `cash_at`, `money_at`, `future_fee_times`, `simulate_future`; `known_prices`, `price_at`, `past_lines`, `chart_lines`, `CHART_LINES`, `draw_portfolio_chart` (the chart); `save_portfolio`, `load_portfolio` (JSON). Every calculation takes a `rules` argument (a `Rules`: the settings, today's date, the years simulated); the fee, tax, refund and inflation rules come from it.
-- `portfolio_gui.py`: `PortfolioApp` with three tabs (Transactions, Tax breaks, Today and future), Open / Save / Run / Settings..., and the results on the right.
+- `portfolio.py`: the rows (`Buy`, `Sell`, `Deposit`, `Withdraw`, `Interest`, `TaxBreak`), `Lot`, `State`; `shares_value`, `years_from_today`, `year_end`; `month_ends`, `add_months`, `grow_cash`, `grow_past_cash` (the cash account and the fees); `take_fifo`, `sell_lot_parts`; `check_rows`, `run_history` (the history → `State`); `summary_today`, `cash_at`, `money_at`, `future_fee_times`, `simulate_future`; `known_prices`, `price_at`, `past_lines`, `chart_lines`, `CHART_LINES`, `draw_portfolio_chart` (the chart); `save_portfolio`, `load_portfolio` (JSON). Every calculation takes a `rules` argument (a `Rules`: the settings, today's date, the years simulated); the fee, tax, refund and inflation rules come from it.
+- `portfolio_gui.py`: `PortfolioApp` with three tabs (Transactions, Tax breaks, Today and future), Open / Save / Load... / Run / Settings..., and the results on the right.
 
 ### Checks
 - One lot held, no fees → equals Person 2 (K = 3, `VALUE_TODAY = 5832` → year 5 = 83,186).
-- Free months and fee offset: opened 2024-01-10, N = 24, today 2026-03-31 → fees 45 (Jan–Mar 2026); a ₪4.65 buy fee in a month → that month's fee 10.35; a ₪20 fee → 0; an unticked fee → 15; a trade in a free month → no effect.
+- Free months: opened 2024-01-10, N = 24, today 2026-03-31 → fees 45 (Jan–Mar 2026). A month with trade fees still pays the full 15; a trade in a free month → no fee.
+- The broker's files: calculated cash on 2026-11-30 = ₪58.10, the broker's = ₪57.90 (the ₪0.20 is rounding: the broker charged ₪3,024.00 for a purchase of ₪3,023.80).
 - Cash account (N = 0): deposit 1000 on Jan 10, today Mar 31 → 1000 − 3 × 15 = 955. With 1000 cash and no stocks, the future value is 1000 − 180 per year. A negative balance grows by inflation between events (checked against a hand loop).
 - Chart lines: cash right after a buy (deposit 1000, buy 600 → 400) and after the first monthly fee (385); total today = the "sell everything today" value; the future part = `simulate_future`; `price_at` between (−2, 100) and (0, 121) at −1 = 110.
 - A FIFO sale over two lots, a buy that uses cash from an earlier sale, refunds (capped at the year's tax, with inflation and interest from Dec 31, none without a date) and the error messages are checked by hand calculations.
@@ -335,7 +348,7 @@ A module for analysis, comparisons and suggestions on top of portfolio mode (mor
 ## Tests (`tests/`, pytest)
 
 - Run all of them from the project folder: `.venv\Scripts\python.exe -m pytest` (or `pytest -q`). They take under a second. Install pytest once with `pip install -r requirements-dev.txt`.
-- Files: `test_persons.py` (the 5 persons: the reference tables below, trade fees, Person 5's share), `test_portfolio.py` (cash account, monthly fee, free months, FIFO, refunds, errors, future, save/load), `test_analysis.py` (tax-break suggestion, yearly return, inflation deposit), `test_chart.py` (estimated past prices, the chart lines), `test_inflation_cpi.py` (the monthly CPI), `test_prices_and_settings.py` (agorot prices, the Settings functions).
+- Files: `test_persons.py` (the 5 persons: the reference tables below, trade fees, Person 5's share), `test_portfolio.py` (cash account, monthly fee, free months, FIFO, refunds, errors, future, save/load), `test_analysis.py` (tax-break suggestion, yearly return, inflation deposit), `test_chart.py` (estimated past prices, the chart lines), `test_inflation_cpi.py` (the monthly CPI), `test_broker_file.py` (reading and comparing the broker's files), `test_prices_and_settings.py` (agorot prices, the Settings functions).
 - `conftest.py`: the `restore_settings` fixture (automatic) puts back the persons script's module values (UPPER_CASE names in `investment_comparison`, `SETTINGS` included) after each test. Portfolio mode needs nothing restored: each test file builds its own `Rules(Settings(inflation=..., monthly_cpi={}, ...), today, years)` with a small `rules(...)` helper (one flat inflation for the past unless the test is about the CPI). Share prices in the tests are in agorot.
 - Only the model is tested; the windows (`gui.py`, `portfolio_gui.py`) are checked by hand.
 
