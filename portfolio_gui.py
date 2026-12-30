@@ -5,6 +5,7 @@ and a future simulation.
 The File menu at the top: Open, Save, Import from broker (add the transactions of the broker's Excel files that are
     not in the list yet, see broker_file.py) and Settings (the model settings that usually stay as they are:
     inflation, tax, refund interest and broker fees; saved with the file).
+The View menu: how the chart is shown (its type, period and colors; saved with the file).
 Left side, three tabs:
     1. Transactions: buys, sells, deposits and withdrawals (a list, and a form to add / update / delete a row).
     2. Tax breaks: one per year, with the date the refund arrived (if it did).
@@ -20,13 +21,14 @@ Run with:  python portfolio_gui.py
 
 import os
 import tkinter as tk
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import date
-from tkinter import filedialog
+from tkinter import colorchooser, filedialog
 from tkinter import font as tkfont
 from tkinter import ttk
 
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
+from matplotlib.colors import to_hex
 from matplotlib.figure import Figure
 from tkcalendar import DateEntry
 
@@ -739,7 +741,8 @@ class PortfolioApp:
 
     def build_menu(self):
         """
-        Create the File menu at the top of the window: Open, Save, Import from broker and Settings.
+        Create the menu bar at the top of the window: File (Open, Save, Import from broker, Settings) and View (how the
+        chart is shown: its type, period and colors).
 
         Returns:
             None
@@ -753,6 +756,25 @@ class PortfolioApp:
         file_menu.add_separator()
         file_menu.add_command(label="Settings...", command=self.open_settings)
         menu_bar.add_cascade(label="File", menu=file_menu)
+
+        default = pf.ChartView()
+        self.chart_type = tk.StringVar(value=default.chart_type)   # a key of pf.CHART_TYPES
+        self.chart_period = tk.StringVar(value=default.period)     # a key of pf.CHART_PERIODS
+        self.line_colors = default.colors                          # line name -> color
+        view_menu = tk.Menu(menu_bar, tearoff=False)
+        type_menu, period_menu, colors_menu = [tk.Menu(view_menu, tearoff=False) for _ in range(3)]
+        for name, text in pf.CHART_TYPES.items():
+            type_menu.add_radiobutton(label=text, value=name, variable=self.chart_type, command=self.on_chart_type)
+        for name, text in pf.CHART_PERIODS.items():
+            period_menu.add_radiobutton(label=text, value=name, variable=self.chart_period, command=self.draw_chart)
+        for name, (label, color) in pf.CHART_LINES.items():
+            colors_menu.add_command(label=f"{short_label(label)}...", command=lambda line=name: self.choose_color(line))
+        colors_menu.add_separator()
+        colors_menu.add_command(label="Reset colors", command=self.reset_colors)
+        view_menu.add_cascade(label="Chart type", menu=type_menu)
+        view_menu.add_cascade(label="Chart period", menu=period_menu)
+        view_menu.add_cascade(label="Chart colors", menu=colors_menu)
+        menu_bar.add_cascade(label="View", menu=view_menu)
         self.root.config(menu=menu_bar)
 
     def build_run_button(self, parent):
@@ -1011,7 +1033,8 @@ class PortfolioApp:
                     "yields": {stock: var.get() for stock, var in self.yield_vars.items()},
                     "years": self.years_entry.get(),
                     "opened_on": self.open_date.get(), "free_months": self.free_entry.get(),
-                    "model": settings_to_texts(self.settings)}
+                    "model": settings_to_texts(self.settings),
+                    "chart_view": asdict(self.chart_view())}
         pf.save_portfolio(path, self.rows, self.tax_breaks, settings)
         self.set_status(f"Saved to {path}.")
 
@@ -1044,6 +1067,7 @@ class PortfolioApp:
         self.set_entry(self.free_entry, settings.get("free_months", str(DEFAULT_FREE_MONTHS)))
         # The model settings saved with the file (an older file has none: the defaults)
         self.settings, problems = apply_settings(settings.get("model", {}), Settings())
+        self.set_chart_view(pf.chart_view_from_saved(settings.get("chart_view")))
         self.show_setting_texts()
         self.refresh()
         if problems:
@@ -1301,11 +1325,67 @@ class PortfolioApp:
         if self.chart is None:
             return
         times, lines = self.chart
-        shown = [name for name in pf.CHART_LINES if self.show_line[name].get()]
         self.ax.clear()
         self.ax.set_axis_on()
-        pf.draw_portfolio_chart(self.ax, times, lines, shown, self.today)
+        pf.draw_portfolio_chart(self.ax, times, lines, self.chart_view(), self.today)
         self.canvas.draw()
+
+    # ------------------------------ the chart's view (the View menu) ------------------------------
+
+    def chart_view(self):
+        """
+        How the chart is shown now: the choices in the View menu and the tick boxes above the chart.
+
+        Returns:
+            pf.ChartView: the view.
+        """
+        shown = [name for name in pf.CHART_LINES if self.show_line[name].get()]
+        return pf.ChartView(self.chart_type.get(), self.chart_period.get(), dict(self.line_colors), shown)
+
+    def set_chart_view(self, view):
+        """
+        Show the chart in another way (used by Open), and redraw it.
+
+        Args:
+            view (pf.ChartView): the view.
+
+        Returns:
+            None
+        """
+        self.chart_type.set(view.chart_type)
+        self.chart_period.set(view.period)
+        self.line_colors = dict(view.colors)
+        for name, ticked in self.show_line.items():
+            ticked.set(name in view.shown)
+        self.draw_chart()
+
+    def on_chart_type(self):
+        """Redraw after choosing a chart type; the stacked areas need the stocks and the cash, so tick them. Returns None."""
+        if self.chart_type.get() == "areas":
+            for name in pf.AREA_LINES:
+                self.show_line[name].set(True)
+        self.draw_chart()
+
+    def choose_color(self, name):
+        """
+        Ask for a new color for one line of the chart (Cancel keeps the old one).
+
+        Args:
+            name (str): the line (a key of pf.CHART_LINES).
+
+        Returns:
+            None
+        """
+        color = colorchooser.askcolor(to_hex(self.line_colors[name]), parent=self.root,
+                                      title=short_label(pf.CHART_LINES[name][0]))[1]
+        if color is not None:
+            self.line_colors[name] = color
+            self.draw_chart()
+
+    def reset_colors(self):
+        """Go back to the default colors of the chart. Returns None."""
+        self.line_colors = pf.default_colors()
+        self.draw_chart()
 
 
 def main():

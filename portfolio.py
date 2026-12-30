@@ -41,7 +41,10 @@ import json
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 
+from matplotlib.colors import is_color_like
+
 from rules import DAYS_PER_YEAR, growth_between, per_year_list
+
 AGOROT_PER_SHEKEL = 100  # share prices are in agorot (like the Tel Aviv Stock Exchange); every other amount is in shekels
 
 
@@ -771,38 +774,134 @@ def time_to_date(t, today):
     return today + timedelta(days=round(t * DAYS_PER_YEAR))
 
 
-CHART_LINES = {  # name -> (label in the legend and next to the tick box, color)
+CHART_LINES = {  # name -> (label in the legend and next to the tick box, default color)
     "stocks": ("Stocks (after tax if sold)", "tab:blue"),
     "cash": ("Cash account", "tab:green"),
     "total": ("Total (stocks + cash)", "red"),
     "deposit": ("Inflation deposit (deposits - withdrawals, + inflation)", "tab:orange"),
 }
+AREA_LINES = ["stocks", "cash"]  # drawn as stacked areas in the "areas" chart type (the others stay lines)
+CHART_TYPES = {"lines": "Lines", "areas": "Stacked areas (stocks + cash)"}                    # name -> menu text
+CHART_PERIODS = {"all": "Past and future", "past": "Past only", "future": "Future only"}      # name -> menu text
 
 
-def draw_portfolio_chart(ax, times, lines, shown, today):
+def default_colors():
     """
-    Draw the chosen lines, past and future, on a matplotlib chart with calendar dates and a dashed line at today.
+    The default color of every chart line.
+
+    Returns:
+        dict[str, str]: line name -> color.
+    """
+    return {name: color for name, (label, color) in CHART_LINES.items()}
+
+
+@dataclass
+class ChartView:
+    """How the chart is shown (the View menu and the tick boxes). It doesn't change any calculation."""
+    chart_type: str = "lines"                                 # a key of CHART_TYPES
+    period: str = "all"                                       # a key of CHART_PERIODS
+    colors: dict = field(default_factory=default_colors)      # line name -> color
+    shown: list = field(default_factory=lambda: ["total"])    # the names of the lines to draw
+
+
+def chart_view_from_saved(saved):
+    """
+    Read the chart view from a saved file. Anything missing or not valid gets its default, since it only affects how
+    the chart looks.
+
+    Args:
+        saved (dict or None): what was saved (dataclasses.asdict of a ChartView), or None (an older file).
+
+    Returns:
+        ChartView: the view.
+    """
+    view = ChartView()
+    if not isinstance(saved, dict):
+        return view
+    if saved.get("chart_type") in list(CHART_TYPES):
+        view.chart_type = saved["chart_type"]
+    if saved.get("period") in list(CHART_PERIODS):
+        view.period = saved["period"]
+    if isinstance(saved.get("shown"), list):
+        view.shown = [name for name in CHART_LINES if name in saved["shown"]]
+    if isinstance(saved.get("colors"), dict):
+        for name in CHART_LINES:
+            if is_color_like(saved["colors"].get(name)):
+                view.colors[name] = saved["colors"][name]
+    return view
+
+
+def cut_period(times, lines, period):
+    """
+    Keep only the part of the chart's lines that is in the chosen period (today is in both parts).
+
+    Args:
+        times (list[float]): times in years from today.
+        lines (dict[str, list[float]]): the values of each line at each time.
+        period (str): a key of CHART_PERIODS.
+
+    Returns:
+        tuple[list[float], dict[str, list[float]]]: the times and the lines of the period.
+    """
+    keep = [i for i, t in enumerate(times)
+            if period == "all" or (period == "past" and t <= 0) or (period == "future" and t >= 0)]
+    return [times[i] for i in keep], {name: [values[i] for i in keep] for name, values in lines.items()}
+
+
+def draw_areas(ax, days, lines, view):
+    """
+    Draw the stocks and the cash as areas on top of each other, so the top is their total. A negative cash balance
+    can't be put on top, so it is drawn below zero (the total is then the stocks minus that area).
+
+    Args:
+        ax (matplotlib.axes.Axes): the chart area to draw on.
+        days (list[date]): the date of each point.
+        lines (dict[str, list[float]]): the values of each line.
+        view (ChartView): which lines are shown, and their colors.
+
+    Returns:
+        None
+    """
+    top = [0.0] * len(days)
+    for name in AREA_LINES:
+        if name not in view.shown:
+            continue
+        color = view.colors[name]
+        new_top = [t + max(value, 0) for t, value in zip(top, lines[name])]
+        ax.fill_between(days, top, new_top, label=CHART_LINES[name][0], color=color, alpha=0.6, linewidth=0)
+        ax.fill_between(days, 0, [min(value, 0) for value in lines[name]], color=color, alpha=0.6, linewidth=0)
+        top = new_top
+
+
+def draw_portfolio_chart(ax, times, lines, view, today):
+    """
+    Draw the chosen lines on a matplotlib chart with calendar dates and a dashed line at today.
 
     Args:
         ax (matplotlib.axes.Axes): the chart area to draw on.
         times (list[float]): times in years from today.
         lines (dict[str, list[float]]): the values of each line (names as in CHART_LINES).
-        shown (list[str]): the names of the lines to draw.
+        view (ChartView): the chart type, the period, the colors and which lines to draw.
         today (date): today's date.
 
     Returns:
         None
     """
+    times, lines = cut_period(times, lines, view.period)
     days = [time_to_date(t, today) for t in times]
-    for name in shown:
-        label, color = CHART_LINES[name]
-        ax.plot(days, lines[name], label=label, color=color, linewidth=2)
+    if view.chart_type == "areas":
+        draw_areas(ax, days, lines, view)
+    for name in view.shown:
+        if view.chart_type == "areas" and name in AREA_LINES:
+            continue  # already drawn as an area
+        ax.plot(days, lines[name], label=CHART_LINES[name][0], color=view.colors[name], linewidth=2)
     ax.axvline(today, color="gray", linestyle="--", linewidth=1)
-    ax.text(today, 1.0, " today", transform=ax.get_xaxis_transform(), va="top", color="gray")
-    ax.set_xlabel("Date (past stock prices between trades are estimated)")
+    side = "right" if view.period == "past" else "left"  # in the past only, today is the right edge of the chart
+    ax.text(today, 1.0, " today ", transform=ax.get_xaxis_transform(), va="top", ha=side, color="gray")
+    ax.set_xlabel("Date" if view.period == "future" else "Date (past stock prices between trades are estimated)")
     ax.set_ylabel("₪")
-    ax.set_title("Your portfolio: past and future")
-    if shown:
+    ax.set_title(f"Your portfolio: {CHART_PERIODS[view.period].lower()}")
+    if view.shown:
         ax.legend(fontsize="small")
     ax.grid(alpha=0.3)
 

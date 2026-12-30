@@ -295,12 +295,18 @@ A second, real-world mode: the investor enters **his own history** instead of co
   2. **Cash account**: the balance (may be negative).
   3. **Total** = stocks + cash. From today on it is the same as the years table.
   4. **Inflation deposit** (from `analysis.py`): every deposit goes in on its date and every withdrawal comes out on its date; it only grows with inflation (no tax, no fees, no new money after today).
+- **The View menu** changes only how the chart is shown (no calculation), and redraws without running again:
+  - **Chart type:** lines, or **stacked areas**: stocks and cash on top of each other, so the top is the total. A negative cash balance is drawn below zero (the total is then the stocks minus that area). Total and the inflation deposit stay lines. Choosing it ticks Stocks and Cash.
+  - **Chart period:** past and future, past only, or future only (today is in both).
+  - **Chart colors:** a color for each line, and Reset colors.
+  - These and the tick boxes are saved with the portfolio file (`settings["chart_view"]`). A file without them (an older file), or with a value that is not valid, gets the default for it. The file format version stays 2, since no existing field changed its meaning.
+  - Code: `ChartView`, `CHART_TYPES`, `CHART_PERIODS`, `default_colors`, `chart_view_from_saved`, `cut_period`, `draw_areas` (`portfolio.py`), and `PortfolioApp.chart_view`, `set_chart_view`, `on_chart_type`, `choose_color`, `reset_colors`.
 - **Past stock prices are estimated:** the model only knows a stock's price on its trade dates and today. In between, the price grows at a steady yearly rate (`price_at`, geometric interpolation), so the past part of the stocks and total lines is a rough estimate. Past inflation uses the monthly CPI (see above).
 - How the past is computed: `run_history` keeps a snapshot (time, cash, lots) after every event. At every event and every month end, the last snapshot is used; the cash grows with `grow_cash` (a debt grows with inflation) and every stock is valued with `cash_out_stock` at the estimated price. The future part (one point per month) uses `cash_at` and `money_at`.
 
 ### Code
 - `portfolio.py`: the rows (`Buy`, `Sell`, `Deposit`, `Withdraw`, `Interest`, `TaxBreak`), `Lot`, `State`; `shares_value`, `years_from_today`, `year_end`; `month_ends`, `add_months`, `grow_cash`, `grow_past_cash` (the cash account and the fees); `take_fifo`, `sell_lot_parts`; `check_rows`, `run_history` (the history → `State`); `summary_today`, `cash_at`, `money_at`, `future_fee_times`, `simulate_future`; `known_prices`, `price_at`, `past_lines`, `chart_lines`, `CHART_LINES`, `draw_portfolio_chart` (the chart); `save_portfolio`, `load_portfolio` (JSON). Every calculation takes a `rules` argument (a `Rules`: the settings, today's date, the years simulated); the fee, tax, refund and inflation rules come from it.
-- `portfolio_gui.py`: `PortfolioApp` with three tabs (Transactions, Tax breaks, Today and future), a File menu (`build_menu`: Open / Save / Import from broker... / Settings...), the Run button under the tabs, and the results on the right.
+- `portfolio_gui.py`: `PortfolioApp` with three tabs (Transactions, Tax breaks, Today and future), a menu bar (`build_menu`): File (Open / Save / Import from broker... / Settings...) and View (the chart's type, period and colors), the Run button under the tabs, and the results on the right.
 
 ### Checks
 - One lot held, no fees → equals Person 2 (K = 3, `VALUE_TODAY = 5832` → year 5 = 83,186).
@@ -348,7 +354,7 @@ A module for analysis, comparisons and suggestions on top of portfolio mode (mor
 ## Tests (`tests/`, pytest)
 
 - Run all of them from the project folder: `.venv\Scripts\python.exe -m pytest` (or `pytest -q`). They take under a second. Install pytest once with `pip install -r requirements-dev.txt`.
-- Files: `test_persons.py` (the 5 persons: the reference tables below, trade fees, Person 5's share), `test_portfolio.py` (cash account, monthly fee, free months, FIFO, refunds, errors, future, save/load), `test_analysis.py` (tax-break suggestion, yearly return, inflation deposit), `test_chart.py` (estimated past prices, the chart lines), `test_inflation_cpi.py` (the monthly CPI), `test_broker_file.py` (reading and comparing the broker's files), `test_prices_and_settings.py` (agorot prices, the Settings functions).
+- Files: `test_persons.py` (the 5 persons: the reference tables below, trade fees, Person 5's share), `test_portfolio.py` (cash account, monthly fee, free months, FIFO, refunds, errors, future, save/load), `test_analysis.py` (tax-break suggestion, yearly return, inflation deposit), `test_chart.py` (estimated past prices, the chart lines, the chart's type, period and colors), `test_inflation_cpi.py` (the monthly CPI), `test_broker_file.py` (reading and comparing the broker's files), `test_prices_and_settings.py` (agorot prices, the Settings functions).
 - `conftest.py`: the `restore_settings` fixture (automatic) puts back the persons script's module values (UPPER_CASE names in `investment_comparison`, `SETTINGS` included) after each test. Portfolio mode needs nothing restored: each test file builds its own `Rules(Settings(inflation=..., monthly_cpi={}, ...), today, years)` with a small `rules(...)` helper (one flat inflation for the past unless the test is about the CPI). Share prices in the tests are in agorot.
 - Only the model is tested; the windows (`gui.py`, `portfolio_gui.py`) are checked by hand.
 
