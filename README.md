@@ -31,6 +31,8 @@ python -m venv .venv
 
 In portfolio mode, **File > Save** / **Open** keep your portfolio in a JSON file, and **File > Settings** changes the model
 settings (inflation for the future, tax rate, refund interest, broker fees); they are saved with the file.
+The **Edit** menu can undo and redo changes to the transactions and tax breaks, rename a stock, and copy the results.
+Closing the window or opening another file with unsaved changes asks whether to save them.
 The **View** menu changes how the chart looks (lines or stacked areas, the period, the colors); this is saved too.
 The **Help** menu has a quick guide, how the calculation works, and which months of inflation the program has.
 

@@ -242,3 +242,21 @@ def test_invalid_files(tmp_path, text):
     path.write_text(text)
     with pytest.raises(ValueError, match="not a valid portfolio file"):
         pf.load_portfolio(path)
+
+
+# ---------------------------- renaming a stock ----------------------------
+
+def test_rename_stock_changes_only_its_rows():
+    rows = [Deposit(date(2020, 1, 1), 600), Buy(date(2020, 1, 1), "A", 5, 10000, False),
+            Buy(date(2020, 1, 2), "B", 1, 10000), pf.Sell(date(2021, 1, 1), "A", 2, 12000)]
+    renamed = pf.rename_stock(rows, "A", "C")
+    assert renamed == [rows[0], Buy(date(2020, 1, 1), "C", 5, 10000, False), rows[2],
+                       pf.Sell(date(2021, 1, 1), "C", 2, 12000)]
+    assert pf.stocks_in(rows) == ["A", "B"]  # the original rows are not changed
+    assert pf.stocks_in(renamed) == ["B", "C"]
+
+
+def test_rename_stock_to_an_existing_id_is_refused():
+    rows = [Buy(date(2020, 1, 1), "A", 5, 10000), Buy(date(2020, 1, 2), "B", 1, 10000)]
+    with pytest.raises(ValueError, match="B is already in your list"):
+        pf.rename_stock(rows, "A", "B")

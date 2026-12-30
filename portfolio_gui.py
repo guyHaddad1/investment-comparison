@@ -5,6 +5,7 @@ and a future simulation.
 The File menu at the top: Open, Save, Import from broker (add the transactions of the broker's Excel files that are
     not in the list yet, see broker_file.py) and Settings (the model settings that usually stay as they are:
     inflation, tax, refund interest and broker fees; saved with the file).
+The Edit menu: Undo and Redo (changes to the transactions and the tax breaks), Rename a stock and Copy results.
 The View menu: how the chart is shown (its type, period and colors; saved with the file).
 The Help menu: a quick guide, how the calculation works, the inflation data and About (texts in help_texts.py).
 Left side, three tabs:
@@ -15,6 +16,8 @@ Left side, three tabs:
 Right side: the results (today's summary, a table per stock, the yearly future values and a chart of the past
     and the future, with tick boxes for its lines: stocks, cash, total (the default) and an inflation deposit).
 
+Closing the window or opening another file with unsaved changes asks whether to save them first.
+
 If a field is empty or invalid, a red message under it says what is wrong, and nothing the user typed is erased.
 
 Run with:  python portfolio_gui.py
@@ -24,7 +27,7 @@ import os
 import tkinter as tk
 from dataclasses import asdict, replace
 from datetime import date
-from tkinter import colorchooser, filedialog
+from tkinter import colorchooser, filedialog, messagebox
 from tkinter import font as tkfont
 from tkinter import ttk
 
@@ -257,6 +260,8 @@ class PortfolioApp:
         self.price_vars = {}    # stock -> tk.StringVar with today's price (kept even if the stock is sold)
         self.yield_vars = {}    # stock -> tk.StringVar with the future yield
         self.errors = {}        # field name -> red ttk.Label
+        self.undo_list = []     # the changes Undo can take back, the last one at the end (see remember)
+        self.redo_list = []     # the changes that were undone, the last one at the end
 
         style = ttk.Style()
         style.configure("Error.TLabel", foreground="red")
@@ -282,6 +287,8 @@ class PortfolioApp:
 
         self.show_setting_texts()
         self.refresh()
+        self.saved = self.file_content()  # what is in the file (or the empty window), to know if there are changes
+        root.protocol("WM_DELETE_WINDOW", self.close)
 
     # ------------------------------ small helpers ------------------------------
 
@@ -507,6 +514,7 @@ class PortfolioApp:
         """Add the transaction in the form (if valid). Returns None."""
         row = self.read_row_form()
         if row is not None:
+            self.remember("add transaction")
             if not self.rows:
                 self.open_date.set_date(row.date)  # the first row: start with the account opened that day
             self.rows.append(row)
@@ -521,6 +529,7 @@ class PortfolioApp:
             return
         row = self.read_row_form()
         if row is not None:
+            self.remember("update transaction")
             self.rows[index] = row
             self.rows.sort(key=lambda r: r.date)
             self.refresh()
@@ -531,6 +540,7 @@ class PortfolioApp:
         if index is None:
             self.set_status("Select a transaction in the list first.", error=True)
             return
+        self.remember("delete transaction")
         del self.rows[index]
         self.refresh()
 
@@ -632,6 +642,7 @@ class PortfolioApp:
         """Add the tax break in the form (if valid). Returns None."""
         tax_break = self.read_break_form()
         if tax_break is not None:
+            self.remember("add tax break")
             self.tax_breaks.append(tax_break)
             self.tax_breaks.sort(key=lambda b: b.year)
             self.refresh()
@@ -644,6 +655,7 @@ class PortfolioApp:
             return
         tax_break = self.read_break_form()
         if tax_break is not None:
+            self.remember("update tax break")
             self.tax_breaks[index] = tax_break
             self.tax_breaks.sort(key=lambda b: b.year)
             self.refresh()
@@ -654,6 +666,7 @@ class PortfolioApp:
         if index is None:
             self.set_status("Select a tax break in the list first.", error=True)
             return
+        self.remember("delete tax break")
         del self.tax_breaks[index]
         self.refresh()
 
@@ -743,8 +756,9 @@ class PortfolioApp:
 
     def build_menu(self):
         """
-        Create the menu bar at the top of the window: File (Open, Save, Import from broker, Settings), View (how the
-        chart is shown: its type, period and colors) and Help (the texts in help_texts.py).
+        Create the menu bar at the top of the window: File (Open, Save, Import from broker, Settings), Edit (Undo,
+        Redo, Rename a stock, Copy results), View (how the chart is shown: its type, period and colors) and Help (the
+        texts in help_texts.py).
 
         Returns:
             None
@@ -758,6 +772,15 @@ class PortfolioApp:
         file_menu.add_separator()
         file_menu.add_command(label="Settings...", command=self.open_settings)
         menu_bar.add_cascade(label="File", menu=file_menu)
+
+        self.edit_menu = tk.Menu(menu_bar, tearoff=False, postcommand=self.update_edit_menu)
+        self.edit_menu.add_command(label="Undo", command=self.undo)
+        self.edit_menu.add_command(label="Redo", command=self.redo)
+        self.edit_menu.add_separator()
+        self.edit_menu.add_command(label="Rename a stock...", command=self.open_rename)
+        self.edit_menu.add_separator()
+        self.edit_menu.add_command(label="Copy results", command=self.copy_results)
+        menu_bar.add_cascade(label="Edit", menu=self.edit_menu)
 
         default = pf.ChartView()
         self.chart_type = tk.StringVar(value=default.chart_type)   # a key of pf.CHART_TYPES
@@ -838,6 +861,169 @@ class PortfolioApp:
             text.insert("end", paragraph + "\n")
         text.config(state="disabled")  # read only (the text can still be selected and copied)
         return window
+
+    # ------------------------------ the Edit menu ------------------------------
+
+    def update_edit_menu(self):
+        """
+        Just before the Edit menu opens: write what Undo and Redo will do, and disable what can't be done now.
+
+        Returns:
+            None
+        """
+        for index, name, changes in [(0, "Undo", self.undo_list), (1, "Redo", self.redo_list)]:
+            if changes:
+                self.edit_menu.entryconfig(index, label=f"{name} {changes[-1][0]}", state="normal")
+            else:
+                self.edit_menu.entryconfig(index, label=name, state="disabled")
+        self.edit_menu.entryconfig("Rename a stock...", state="normal" if pf.stocks_in(self.rows) else "disabled")
+        self.edit_menu.entryconfig("Copy results", state="normal" if self.chart else "disabled")
+
+    def current_lists(self):
+        """
+        A copy of what Undo brings back.
+
+        Returns:
+            tuple[list, list, str]: the transactions, the tax breaks and the account's opening date (as typed).
+        """
+        return list(self.rows), list(self.tax_breaks), self.open_date.get()
+
+    def remember(self, action):
+        """
+        Keep the lists as they are now, so Undo can bring them back. Call it just before every change to them.
+
+        Args:
+            action (str): what is about to change, shown in the menu (e.g. "delete transaction").
+
+        Returns:
+            None
+        """
+        self.undo_list.append((action, self.current_lists()))
+        self.redo_list = []  # after a new change there is nothing to redo
+
+    def undo(self):
+        """Take back the last change to the lists. Returns None."""
+        if self.undo_list:
+            action, lists = self.undo_list.pop()
+            self.redo_list.append((action, self.current_lists()))
+            self.bring_back(lists, f"Undone: {action}.")
+
+    def redo(self):
+        """Do again the last change that was undone. Returns None."""
+        if self.redo_list:
+            action, lists = self.redo_list.pop()
+            self.undo_list.append((action, self.current_lists()))
+            self.bring_back(lists, f"Done again: {action}.")
+
+    def bring_back(self, lists, message):
+        """
+        Show other lists instead of the current ones (used by Undo and Redo).
+
+        Args:
+            lists (tuple[list, list, str]): what current_lists returned.
+            message (str): what to say in the status line.
+
+        Returns:
+            None
+        """
+        rows, tax_breaks, opened_on = lists
+        if bool(rows) != bool(self.rows):  # the first transactions also set the opening date (see add_row)
+            self.set_entry(self.open_date, opened_on)
+        self.rows, self.tax_breaks = rows, tax_breaks
+        self.refresh()
+        if str(self.status.cget("style")) != "Error.TLabel":  # keep a message about problems in the history
+            self.set_status(f"{message} Press Run to update the results.")
+
+    def open_rename(self):
+        """
+        Open the dialog that changes a stock's ID in all its transactions.
+
+        Returns:
+            tk.Toplevel: the dialog.
+        """
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Rename a stock")
+        dialog.transient(self.root)
+        frame = ttk.Frame(dialog, padding=15)
+        frame.pack(fill="both", expand=True)
+        stocks = pf.stocks_in(self.rows)
+        ttk.Label(frame, text="Stock").grid(row=0, column=0, sticky="w")
+        old_box = ttk.Combobox(frame, values=stocks, state="readonly", width=20)
+        old_box.set(stocks[0])
+        old_box.grid(row=0, column=1, sticky="w", padx=(10, 0))
+        ttk.Label(frame, text="New ID").grid(row=1, column=0, sticky="w", pady=(8, 0))
+        new_entry = ttk.Entry(frame, width=23)
+        new_entry.grid(row=1, column=1, sticky="w", padx=(10, 0), pady=(8, 0))
+        error_label = ttk.Label(frame, style="Error.TLabel", wraplength=360, justify="left")
+        error_label.grid(row=2, column=0, columnspan=2, sticky="w")
+        ttk.Label(frame, text="If you import from the broker, use the ID in the broker's files. With another ID, the next "
+                              "import will not recognize these transactions and will show them as new.",
+                  foreground="gray", wraplength=360, justify="left").grid(row=3, column=0, columnspan=2, sticky="w",
+                                                                          pady=(8, 0))
+
+        def ok():
+            try:
+                self.rename_stock(old_box.get(), self.parse_stock(new_entry.get()))
+            except ValueError as error:
+                error_label.config(text=str(error))
+                return
+            dialog.destroy()
+
+        buttons = ttk.Frame(frame)
+        buttons.grid(row=4, column=0, columnspan=2, pady=(12, 0))
+        ttk.Button(buttons, text="Rename", command=ok).pack(side="left", padx=5)
+        ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="left", padx=5)
+        dialog.old_box, dialog.new_entry, dialog.error_label, dialog.ok = old_box, new_entry, error_label, ok
+        new_entry.focus_set()
+        dialog.grab_set()  # the main window waits until the dialog is closed
+        return dialog
+
+    def rename_stock(self, old, new):
+        """
+        Change a stock's ID in all its transactions; its price and growth factor stay.
+
+        Args:
+            old (str): the stock's ID now.
+            new (str): its new ID.
+
+        Returns:
+            None
+
+        Raises:
+            ValueError: if the new ID is already used (from pf.rename_stock; nothing changes).
+        """
+        rows = pf.rename_stock(self.rows, old, new)
+        self.remember("rename stock")
+        self.rows = rows
+        for texts in (self.price_vars, self.yield_vars):
+            if old in texts:  # a copy: the old ID keeps its own text, so Undo finds it
+                texts[new] = tk.StringVar(value=texts[old].get())
+        self.refresh()
+        if str(self.status.cget("style")) != "Error.TLabel":  # keep a message about problems in the history
+            self.set_status(f"Renamed {old} to {new}. Press Run to update the results.")
+
+    def results_text(self):
+        """
+        The results on the screen as text: a line per row, with tabs between the columns (so Excel puts each value in its
+        own cell).
+
+        Returns:
+            str: the summary, the suggestions and the tables.
+        """
+        lines = [f"{name}\t{value}" for name, value in self.summary_lines]
+        lines += ["", "Suggestions", self.suggestions.cget("text")]
+        for title, tree in [("Stocks today", self.stocks_tree), ("Yearly return", self.returns_tree),
+                            ("Future years", self.years_tree)]:
+            columns = tree["columns"]
+            lines += ["", title, "\t".join(columns)]
+            lines += ["\t".join(tree.set(item, column) for column in columns) for item in tree.get_children()]
+        return "\n".join(lines)
+
+    def copy_results(self):
+        """Copy the results of the last Run, to paste in Excel or in a message. Returns None."""
+        self.root.clipboard_clear()
+        self.root.clipboard_append(self.results_text())
+        self.set_status("The results were copied. Paste them in Excel or in a message.")
 
     # ------------------------------ model settings ------------------------------
 
@@ -1067,25 +1253,70 @@ class PortfolioApp:
         self.show_future(results)
         self.set_status("Done. Change anything and press Run again.")
 
-    # ------------------------------ open and save ------------------------------
+    # ------------------------------ open, save and close ------------------------------
 
-    def save_file(self):
-        """Save everything to a JSON file the user chooses. Returns None."""
-        path = filedialog.asksaveasfilename(defaultextension=".json", filetypes=[("Portfolio", "*.json")])
-        if not path:
-            return
-        settings = {"prices": {stock: var.get() for stock, var in self.price_vars.items()},
-                    "yields": {stock: var.get() for stock, var in self.yield_vars.items()},
+    def file_content(self):
+        """
+        Everything File > Save writes.
+
+        Returns:
+            tuple[list, list, dict]: the transactions, the tax breaks and the other fields (as typed). Prices and growth
+                factors only of stocks that have transactions, without fields of sold stocks that nobody filled in (they
+                can appear for a moment, e.g. when a sale is deleted and Undo brings it back).
+        """
+        held = pf.stocks_held(self.history())
+        stocks = []
+        for stock in pf.stocks_in(self.rows):
+            if stock in self.price_vars and stock in self.yield_vars:
+                filled = self.price_vars[stock].get() != "" or self.yield_vars[stock].get() != str(ic.YIELD)
+                if stock in held or filled:
+                    stocks.append(stock)
+        settings = {"prices": {stock: self.price_vars[stock].get() for stock in stocks},
+                    "yields": {stock: self.yield_vars[stock].get() for stock in stocks},
                     "years": self.years_entry.get(),
                     "opened_on": self.open_date.get(), "free_months": self.free_entry.get(),
                     "model": settings_to_texts(self.settings),
                     "chart_view": asdict(self.chart_view())}
-        pf.save_portfolio(path, self.rows, self.tax_breaks, settings)
+        return list(self.rows), list(self.tax_breaks), settings
+
+    def ask_to_save(self, action):
+        """
+        If there are unsaved changes, ask whether to save them before they are lost.
+
+        Args:
+            action (str): what is about to happen, shown in the question (e.g. "closing").
+
+        Returns:
+            bool: True to go on (nothing to save, saved, or the user doesn't want to save); False to stop (Cancel, or Yes
+                without choosing a file).
+        """
+        if self.file_content() == self.saved:
+            return True
+        answer = messagebox.askyesnocancel("My portfolio", f"You have changes that are not saved. Save before {action}?",
+                                           parent=self.root)
+        if answer is None:
+            return False
+        return self.save_file() if answer else True
+
+    def close(self):
+        """Close the window (after asking about unsaved changes). Returns None."""
+        if self.ask_to_save("closing"):
+            self.root.destroy()
+
+    def save_file(self):
+        """Save everything to a JSON file the user chooses. Returns True if it was saved (False: no file was chosen)."""
+        path = filedialog.asksaveasfilename(defaultextension=".json", filetypes=[("Portfolio", "*.json")])
+        if not path:
+            return False
+        content = self.file_content()
+        pf.save_portfolio(path, *content)
+        self.saved = content
         self.set_status(f"Saved to {path}.")
+        return True
 
     def open_file(self, path=None):
         """
-        Load a file written by Save (replacing what is on the screen).
+        Load a file written by Save (replacing what is on the screen, after asking about unsaved changes).
 
         Args:
             path (str or None): the file (None: ask the user).
@@ -1093,6 +1324,8 @@ class PortfolioApp:
         Returns:
             None
         """
+        if not self.ask_to_save("opening another file"):
+            return
         path = path or filedialog.askopenfilename(filetypes=[("Portfolio", "*.json")])
         if not path:
             return
@@ -1115,6 +1348,8 @@ class PortfolioApp:
         self.set_chart_view(pf.chart_view_from_saved(settings.get("chart_view")))
         self.show_setting_texts()
         self.refresh()
+        self.undo_list, self.redo_list = [], []  # they belong to the portfolio that was open before
+        self.saved = self.file_content()
         if problems:
             labels = [short_label(label) for key, field_name, label, kind in MODEL_SETTINGS if key in problems]
             self.set_status(f"The file's model settings are not valid ({', '.join(labels)}); the defaults are used.",
@@ -1236,6 +1471,7 @@ class PortfolioApp:
         Returns:
             None
         """
+        self.remember("import from broker")
         first_load = not self.rows
         for index, row in replacements:
             self.rows[index] = row
@@ -1334,6 +1570,7 @@ class PortfolioApp:
             ("Refunds received", received or "none"),
             ("Refunds expected", expected),
         ]
+        self.summary_lines = lines  # for Copy results
         for i, (name, value) in enumerate(lines):
             style = "Bold.TLabel" if name.startswith("If you sell") else "TLabel"
             ttk.Label(self.summary, text=name, style=style).grid(row=i, column=0, sticky="w", padx=(0, 15))

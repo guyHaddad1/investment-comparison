@@ -22,7 +22,14 @@ QUICK_GUIDE = [
     ("4. Press Run",
      "The results are on the right. After every change, press Run again."),
     ("5. Save",
-     "File > Save... keeps everything in a file, and File > Open... brings it back. The program doesn't save by itself."),
+     "File > Save... keeps everything in a file, and File > Open... brings it back. The program doesn't save by itself, "
+     "but it asks before closing or opening another file if you have changes that are not saved."),
+    ("Fixing mistakes",
+     "Edit > Undo takes back the last change to your transactions or tax breaks, including an import from the broker, and "
+     "Edit > Redo does it again. Undo doesn't cover prices, settings or the chart.\n"
+     "Edit > Rename a stock... changes a stock's ID in all its transactions. If you import from the broker, use the ID in "
+     "the broker's files, so the next import recognizes them.\n"
+     "Edit > Copy results copies the results of the last Run, to paste in Excel or in a message."),
     ("Importing from the broker",
      "On the broker's site, export the transactions table (טבלת תנועות) as an Excel file, and choose it in File > Import "
      "from broker... You can choose several files at once.\n"

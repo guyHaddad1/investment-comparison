@@ -263,6 +263,14 @@ A second, real-world mode: the investor enters **his own history** instead of co
 - The persons window (`gui.py`) doesn't have it. The free months are not in it (it is a field in tab 1).
 - Code: `MODEL_SETTINGS` (saved key, `Settings` field, label, kind), `setting_to_text`, `setting_from_text`, `settings_to_texts`, `apply_settings`, `changed_settings(settings)`, `cpi_text(settings)` (no GUI, tested directly) and `PortfolioApp.open_settings`, `show_setting_texts`, `settings_changed`.
 
+### The Edit menu, and the question about unsaved changes
+- **Undo / Redo:** every change to the transactions or tax breaks (add, update, delete, import from the broker, rename a stock). The menu says what will be undone. `remember(action)` keeps a copy of the lists **just before every change; call it in any new code that changes them**. The opening date comes back only when the change added the first transactions or removed the last ones. Not covered: typed fields, prices, Settings, the chart. Opening a file clears the history.
+- **Rename a stock...:** changes the ID in all its transactions and keeps its price and growth factor. An ID that already has transactions is refused (two stocks would become one, which changes FIFO). The import compares stock IDs, so with an ID that is not the broker's, the next import shows the old transactions as new; the dialog says so.
+- **Copy results:** the summary, suggestions and tables of the last Run, with tabs between the columns (for Excel).
+- **Closing, or File > Open:** if what Save would write is different from what was last opened or saved (`file_content()` against `self.saved`; this includes prices, Settings and the chart's view), the window asks to save: Yes / No / Cancel. Cancel, or Yes without choosing a file, stops and keeps everything as it is.
+- Prices and growth factors are saved only for stocks that have transactions.
+- Code: `pf.stocks_in`, `pf.rename_stock`, and `PortfolioApp.update_edit_menu`, `current_lists`, `remember`, `undo`, `redo`, `bring_back`, `open_rename`, `rename_stock`, `results_text`, `copy_results`, `file_content`, `ask_to_save`, `close`.
+
 ### The Help menu (`help_texts.py`)
 - **Quick guide** (the steps, importing, what the results and the chart lines mean), **How the calculation works** (the rules in plain words, and what is not included), **Inflation data...** (which months `israel_cpi.csv` covers, read from the settings, and how to add one) and **About**.
 - The texts are lists of `(heading, text)` in `help_texts.py`; `PortfolioApp.show_help` shows them in a read-only window that can stay open while working.
@@ -311,7 +319,7 @@ A second, real-world mode: the investor enters **his own history** instead of co
 
 ### Code
 - `portfolio.py`: the rows (`Buy`, `Sell`, `Deposit`, `Withdraw`, `Interest`, `TaxBreak`), `Lot`, `State`; `shares_value`, `years_from_today`, `year_end`; `month_ends`, `add_months`, `grow_cash`, `grow_past_cash` (the cash account and the fees); `take_fifo`, `sell_lot_parts`; `check_rows`, `run_history` (the history → `State`); `summary_today`, `cash_at`, `money_at`, `future_fee_times`, `simulate_future`; `known_prices`, `price_at`, `past_lines`, `chart_lines`, `CHART_LINES`, `draw_portfolio_chart` (the chart); `save_portfolio`, `load_portfolio` (JSON). Every calculation takes a `rules` argument (a `Rules`: the settings, today's date, the years simulated); the fee, tax, refund and inflation rules come from it.
-- `portfolio_gui.py`: `PortfolioApp` with three tabs (Transactions, Tax breaks, Today and future), a menu bar (`build_menu`): File (Open / Save / Import from broker... / Settings...), View (the chart's type, period and colors) and Help (`show_help`, the texts in `help_texts.py`), the Run button under the tabs, and the results on the right.
+- `portfolio_gui.py`: `PortfolioApp` with three tabs (Transactions, Tax breaks, Today and future), a menu bar (`build_menu`): File (Open / Save / Import from broker... / Settings...), Edit (Undo / Redo / Rename a stock... / Copy results), View (the chart's type, period and colors) and Help (`show_help`, the texts in `help_texts.py`), the Run button under the tabs, and the results on the right.
 
 ### Checks
 - One lot held, no fees → equals Person 2 (K = 3, `VALUE_TODAY = 5832` → year 5 = 83,186).

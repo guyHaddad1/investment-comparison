@@ -136,6 +136,39 @@ def describe(row):
 
 # ---------------------------- time and inflation ----------------------------
 
+def stocks_in(rows):
+    """
+    Every stock that appears in the rows, held today or not.
+
+    Args:
+        rows (list): the transactions.
+
+    Returns:
+        list[str]: the stock IDs, sorted.
+    """
+    return sorted({row.stock for row in rows if not isinstance(row, CASH_ROWS)})
+
+
+def rename_stock(rows, old, new):
+    """
+    Change a stock's ID in all its transactions.
+
+    Args:
+        rows (list): the transactions (not changed).
+        old (str): the stock's ID now.
+        new (str): its new ID.
+
+    Returns:
+        list: the transactions with the new ID, in the same order.
+
+    Raises:
+        ValueError: if the new ID already has transactions (the two stocks would become one, which changes the FIFO order).
+    """
+    if new in stocks_in(rows):
+        raise ValueError(f"{new} is already in your list. Choose another ID.")
+    return [replace(row, stock=new) if not isinstance(row, CASH_ROWS) and row.stock == old else row for row in rows]
+
+
 def years_from_today(day, today):
     """
     Turn a calendar date into a time in years from today.
