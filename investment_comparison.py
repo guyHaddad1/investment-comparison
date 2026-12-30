@@ -55,8 +55,6 @@ FIRST_SALE = 1  # the first time anyone sells
 REFUND_TIME = FIRST_SALE + REFUND_DELAY_MONTHS / 12
 
 
-# ---------------------------- trade fees ----------------------------
-
 # ---------------------------- holdings ----------------------------
 # A holding is (value, cost, inflation_since_bought) at the moment of sale:
 #   value = what the stocks are worth now

@@ -259,7 +259,7 @@ A second, real-world mode: the investor enters **his own history** instead of co
 - **OK** checks every field (red messages under the wrong ones) and applies them only if all are valid; **Cancel** keeps the old values; **Defaults** fills in the defaults (`Settings()`).
 - OK makes a new `Settings` (`apply_settings(texts, settings)` returns `(settings, problems)`; nothing global changes) and keeps it in `PortfolioApp.settings`; Run passes it in a `Rules`. The texts that mention them (the trade fee tick box, tab 2's explanation, tab 3's settings line) are updated, and a gray line under the buttons lists the settings that differ from the defaults. After a change the user presses Run again.
 - They are **saved with the portfolio file** (`settings["model"]`, as typed). Opening a file without them (an older file) uses the defaults; invalid ones in a file → the defaults and a red message.
-- An inflation list limits the years that can be simulated to its length (`ic.max_years()`).
+- An inflation list limits the years that can be simulated to its length (`max_years(settings)`).
 - The persons window (`gui.py`) doesn't have it. The free months are not in it (it is a field in tab 1).
 - Code: `MODEL_SETTINGS` (saved key, `Settings` field, label, kind), `setting_to_text`, `setting_from_text`, `settings_to_texts`, `apply_settings`, `changed_settings(settings)`, `cpi_text(settings)` (no GUI, tested directly) and `PortfolioApp.open_settings`, `show_setting_texts`, `settings_changed`.
 
@@ -340,7 +340,7 @@ A module for analysis, comparisons and suggestions on top of portfolio mode (mor
 
 ### Comparison 1: an inflation deposit
 - What you would have if every deposit had gone into a deposit that only grows with inflation (no tax, no fees), and every withdrawal had been taken out of it on its date: at time t, `Σ deposits × inflation since the deposit − Σ withdrawals × inflation since the withdrawal` (rows up to t). It is line 4 of the portfolio chart.
-- Function: `inflation_deposit(rows, times, today, inflation)`.
+- Function: `inflation_deposit(rows, times, rules)`.
 - Check (inflation 1.03): ₪1000 on 2025-01-01 + ₪1000 on 2025-08-20 → today `1000·1.03^(d1/365.25) + 1000·1.03^(d2/365.25)`, one year later × 1.03; a withdrawal subtracts its grown amount.
 
 ---
