@@ -6,6 +6,7 @@ The File menu at the top: Open, Save, Import from broker (add the transactions o
     not in the list yet, see broker_file.py) and Settings (the model settings that usually stay as they are:
     inflation, tax, refund interest and broker fees; saved with the file).
 The View menu: how the chart is shown (its type, period and colors; saved with the file).
+The Help menu: a quick guide, how the calculation works, the inflation data and About (texts in help_texts.py).
 Left side, three tabs:
     1. Transactions: buys, sells, deposits and withdrawals (a list, and a form to add / update / delete a row).
     2. Tax breaks: one per year, with the date the refund arrived (if it did).
@@ -34,6 +35,7 @@ from tkcalendar import DateEntry
 
 import analysis as an
 import broker_file as bf
+import help_texts
 import investment_comparison as ic  # only for the default years and yield (the same as the persons window)
 import portfolio as pf
 from rules import Rules, parse_number, parse_yield
@@ -741,8 +743,8 @@ class PortfolioApp:
 
     def build_menu(self):
         """
-        Create the menu bar at the top of the window: File (Open, Save, Import from broker, Settings) and View (how the
-        chart is shown: its type, period and colors).
+        Create the menu bar at the top of the window: File (Open, Save, Import from broker, Settings), View (how the
+        chart is shown: its type, period and colors) and Help (the texts in help_texts.py).
 
         Returns:
             None
@@ -775,6 +777,20 @@ class PortfolioApp:
         view_menu.add_cascade(label="Chart period", menu=period_menu)
         view_menu.add_cascade(label="Chart colors", menu=colors_menu)
         menu_bar.add_cascade(label="View", menu=view_menu)
+
+        help_menu = tk.Menu(menu_bar, tearoff=False)
+        help_menu.add_command(label="Quick guide",
+                              command=lambda: self.show_help("Quick guide", help_texts.QUICK_GUIDE, height=34))
+        help_menu.add_command(label="How the calculation works",
+                              command=lambda: self.show_help("How the calculation works", help_texts.CALCULATION,
+                                                             height=34))
+        help_menu.add_separator()
+        help_menu.add_command(label="Inflation data...",
+                              command=lambda: self.show_help("Inflation data",
+                                                             help_texts.inflation_data(self.settings), height=14))
+        help_menu.add_separator()
+        help_menu.add_command(label="About", command=lambda: self.show_help("About", help_texts.ABOUT, height=9))
+        menu_bar.add_cascade(label="Help", menu=help_menu)
         self.root.config(menu=menu_bar)
 
     def build_run_button(self, parent):
@@ -793,6 +809,35 @@ class PortfolioApp:
         self.status.pack(pady=(8, 0))
         self.settings_note = ttk.Label(parent, foreground="gray")  # which model settings differ from the defaults
         self.settings_note.pack()
+
+    def show_help(self, title, sections, height):
+        """
+        Show a help text in its own window. The main window keeps working, so the text can stay open next to it.
+
+        Args:
+            title (str): the window's title.
+            sections (list[tuple[str, str]]): the text, each section (heading, text), see help_texts.py.
+            height (int): how many lines are visible (a longer text can be scrolled).
+
+        Returns:
+            tk.Toplevel: the window.
+        """
+        window = tk.Toplevel(self.root)
+        window.title(title)
+        window.transient(self.root)
+        ttk.Button(window, text="Close", command=window.destroy).pack(side="bottom", pady=10)
+        text = tk.Text(window, width=80, height=height, wrap="word", font="TkDefaultFont", padx=15, pady=10,
+                       relief="flat", spacing3=4)
+        scrollbar = ttk.Scrollbar(window, orient="vertical", command=text.yview)
+        text.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        text.pack(side="left", fill="both", expand=True)
+        text.tag_configure("heading", font=self.bold_font, spacing1=8)
+        for heading, paragraph in sections:
+            text.insert("end", heading + "\n", "heading")
+            text.insert("end", paragraph + "\n")
+        text.config(state="disabled")  # read only (the text can still be selected and copied)
+        return window
 
     # ------------------------------ model settings ------------------------------
 

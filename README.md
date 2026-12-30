@@ -32,6 +32,7 @@ python -m venv .venv
 In portfolio mode, **File > Save** / **Open** keep your portfolio in a JSON file, and **File > Settings** changes the model
 settings (inflation for the future, tax rate, refund interest, broker fees); they are saved with the file.
 The **View** menu changes how the chart looks (lines or stacked areas, the period, the colors); this is saved too.
+The **Help** menu has a quick guide, how the calculation works, and which months of inflation the program has.
 
 ## Adding new transactions
 
@@ -48,7 +49,8 @@ Statistics publishes each month's change on the 15th of the next month; add it a
 2026-12,0.1
 ```
 
-Months that are not in the file use the inflation from Settings.
+Months that are not in the file use the inflation from Settings. The file is read when the program starts, so close it
+and open it again after adding a month.
 
 ## Tests
 
@@ -66,6 +68,7 @@ In PyCharm: set **Settings → Tools → Python Integrated Tools → Default tes
 |---|---|
 | `portfolio.py` | Portfolio mode model: the history, the cash account, fees, FIFO sales, refunds, the future, the chart, saving |
 | `portfolio_gui.py` | The portfolio window (and the Settings dialog) |
+| `help_texts.py` | The texts of the Help menu |
 | `analysis.py` | Suggestions, the yearly return and the inflation-deposit comparison |
 | `broker_file.py` | Reads the broker's Excel files and finds the transactions that are not in the portfolio yet |
 | `settings.py` | The model settings (`Settings`: inflation, tax, refund interest, fees, the CPI table) and their defaults |

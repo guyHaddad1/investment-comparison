@@ -263,6 +263,11 @@ A second, real-world mode: the investor enters **his own history** instead of co
 - The persons window (`gui.py`) doesn't have it. The free months are not in it (it is a field in tab 1).
 - Code: `MODEL_SETTINGS` (saved key, `Settings` field, label, kind), `setting_to_text`, `setting_from_text`, `settings_to_texts`, `apply_settings`, `changed_settings(settings)`, `cpi_text(settings)` (no GUI, tested directly) and `PortfolioApp.open_settings`, `show_setting_texts`, `settings_changed`.
 
+### The Help menu (`help_texts.py`)
+- **Quick guide** (the steps, importing, what the results and the chart lines mean), **How the calculation works** (the rules in plain words, and what is not included), **Inflation data...** (which months `israel_cpi.csv` covers, read from the settings, and how to add one) and **About**.
+- The texts are lists of `(heading, text)` in `help_texts.py`; `PortfolioApp.show_help` shows them in a read-only window that can stay open while working.
+- **When a rule changes, update its text in `help_texts.py` too.** The rates (tax, fees, ...) are not written there, since the user can change them in Settings.
+
 ### Past inflation: Israel's monthly CPI (`israel_cpi.csv`)
 - The past (before today) uses the real monthly CPI change from `israel_cpi.csv` (lines `YYYY-MM,change in %`, lines starting with `#` are comments; Central Bureau of Statistics figures rounded to 0.1%, from 2023-01). **Add a line every month** (published on the 15th of the next month).
 - A month's change is **spread evenly over its days**: using d of the month's D days gives `factor ** (d / D)`.
@@ -306,7 +311,7 @@ A second, real-world mode: the investor enters **his own history** instead of co
 
 ### Code
 - `portfolio.py`: the rows (`Buy`, `Sell`, `Deposit`, `Withdraw`, `Interest`, `TaxBreak`), `Lot`, `State`; `shares_value`, `years_from_today`, `year_end`; `month_ends`, `add_months`, `grow_cash`, `grow_past_cash` (the cash account and the fees); `take_fifo`, `sell_lot_parts`; `check_rows`, `run_history` (the history → `State`); `summary_today`, `cash_at`, `money_at`, `future_fee_times`, `simulate_future`; `known_prices`, `price_at`, `past_lines`, `chart_lines`, `CHART_LINES`, `draw_portfolio_chart` (the chart); `save_portfolio`, `load_portfolio` (JSON). Every calculation takes a `rules` argument (a `Rules`: the settings, today's date, the years simulated); the fee, tax, refund and inflation rules come from it.
-- `portfolio_gui.py`: `PortfolioApp` with three tabs (Transactions, Tax breaks, Today and future), a menu bar (`build_menu`): File (Open / Save / Import from broker... / Settings...) and View (the chart's type, period and colors), the Run button under the tabs, and the results on the right.
+- `portfolio_gui.py`: `PortfolioApp` with three tabs (Transactions, Tax breaks, Today and future), a menu bar (`build_menu`): File (Open / Save / Import from broker... / Settings...), View (the chart's type, period and colors) and Help (`show_help`, the texts in `help_texts.py`), the Run button under the tabs, and the results on the right.
 
 ### Checks
 - One lot held, no fees → equals Person 2 (K = 3, `VALUE_TODAY = 5832` → year 5 = 83,186).
@@ -354,7 +359,7 @@ A module for analysis, comparisons and suggestions on top of portfolio mode (mor
 ## Tests (`tests/`, pytest)
 
 - Run all of them from the project folder: `.venv\Scripts\python.exe -m pytest` (or `pytest -q`). They take under a second. Install pytest once with `pip install -r requirements-dev.txt`.
-- Files: `test_persons.py` (the 5 persons: the reference tables below, trade fees, Person 5's share), `test_portfolio.py` (cash account, monthly fee, free months, FIFO, refunds, errors, future, save/load), `test_analysis.py` (tax-break suggestion, yearly return, inflation deposit), `test_chart.py` (estimated past prices, the chart lines, the chart's type, period and colors), `test_inflation_cpi.py` (the monthly CPI), `test_broker_file.py` (reading and comparing the broker's files), `test_prices_and_settings.py` (agorot prices, the Settings functions).
+- Files: `test_persons.py` (the 5 persons: the reference tables below, trade fees, Person 5's share), `test_portfolio.py` (cash account, monthly fee, free months, FIFO, refunds, errors, future, save/load), `test_analysis.py` (tax-break suggestion, yearly return, inflation deposit), `test_chart.py` (estimated past prices, the chart lines, the chart's type, period and colors), `test_inflation_cpi.py` (the monthly CPI), `test_broker_file.py` (reading and comparing the broker's files), `test_prices_and_settings.py` (agorot prices, the Settings functions), `test_help_texts.py` (the months in Help > Inflation data).
 - `conftest.py`: the `restore_settings` fixture (automatic) puts back the persons script's module values (UPPER_CASE names in `investment_comparison`, `SETTINGS` included) after each test. Portfolio mode needs nothing restored: each test file builds its own `Rules(Settings(inflation=..., monthly_cpi={}, ...), today, years)` with a small `rules(...)` helper (one flat inflation for the past unless the test is about the CPI). Share prices in the tests are in agorot.
 - Only the model is tested; the windows (`gui.py`, `portfolio_gui.py`) are checked by hand.
 
