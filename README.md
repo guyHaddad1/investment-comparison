@@ -29,14 +29,14 @@ python -m venv .venv
 | The 5 persons, window | `.venv\Scripts\python.exe gui.py` |
 | The 5 persons, terminal table + chart (defaults in the code) | `.venv\Scripts\python.exe investment_comparison.py` |
 
-In portfolio mode, **Save** / **Open** keep your portfolio in a JSON file, and **Settings...** changes the model
+In portfolio mode, **File > Save** / **Open** keep your portfolio in a JSON file, and **File > Settings** changes the model
 settings (inflation for the future, tax rate, refund interest, broker fees); they are saved with the file.
 
 ## Adding new transactions
 
-Export the transactions table (טבלת תנועות) from the broker's site as an Excel file, press **Load...** and choose it
+Export the transactions table (טבלת תנועות) from the broker's site as an Excel file, press **File > Import from broker** and choose it
 (several files at once is fine). A preview shows what is new; **Add** adds it to your list. Transactions that are
-already there are skipped, so the files' dates may overlap. Then press **Save**.
+already there are skipped, so the files' dates may overlap. Then press **File > Save**.
 
 ## Monthly update: inflation
 

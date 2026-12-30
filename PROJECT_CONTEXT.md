@@ -244,8 +244,8 @@ A second, real-world mode: the investor enters **his own history** instead of co
 - **Tax breaks**: year Y, amount X, and the date the refund arrived or will arrive (optional: no date = not received). One per year.
 - **Today and future**: today's price of every stock held, a yearly growth factor per stock (one number or one per year; the default is `YIELD`), and how many years to simulate.
 
-### Loading the broker's files (the Load... button, `broker_file.py`)
-- Reads the broker's transactions table (טבלת תנועות, `.xlsx`; one or several files) and **adds** what is missing to the list. Open replaces everything; Load only adds. Nothing is saved until the user presses Save.
+### Loading the broker's files (File > Import from broker..., `broker_file.py`)
+- Reads the broker's transactions table (טבלת תנועות, `.xlsx`; one or several files) and **adds** what is missing to the list. Open replaces everything; Import only adds. Nothing is saved until the user presses Save.
 - The columns are found by their headers. The file is from the newest row to the oldest, so it is read from the end: rows of the same day keep the broker's order. The stock ID is the text after the last comma of the stock's name.
 - **By action:** קניה... / מכירה... → Buy / Sell ("fee paid" = the file's fee is above 0; the amount of the fee is still calculated); העברה מזומן בשח → Deposit, or Withdraw if negative (assumed: no file with a withdrawal was seen yet); דמי טפול (monthly fee) → skipped, the model calculates it; ריבית (interest) → Interest, positive or negative; הפקדה / משיכה with ₪0 → skipped (tax bookkeeping, **not** cash). Anything else, or a foreign currency, is listed in red and not loaded.
 - **Duplicates:** a row with the same type, date and amount (or stock, shares and price) as one in the list is skipped ("fee paid" is not compared). Rows are counted: two identical trades in one file are both kept, but the same trade in two overlapping files is taken once.
@@ -254,10 +254,10 @@ A second, real-world mode: the investor enters **his own history** instead of co
 - Adding to an empty list sets the account's opening date to the first row's date.
 - Code: `read_broker_file`, `combine_files`, `compare_rows`, `fee_differences` (no GUI) and `PortfolioApp.load_files`, `open_load_preview`, `add_loaded_rows`.
 
-### Model settings (the Settings... button)
-- The shared model settings usually stay as they are, so they are not in a tab: **Settings...** (next to Open / Save / Run) opens a dialog with inflation (one factor or one per year), tax rate (%), refund interest (% a year), monthly broker fee (₪), trade fee (%) and minimum trade fee (₪).
+### Model settings (File > Settings...)
+- The shared model settings usually stay as they are, so they are not in a tab: **File > Settings...** opens a dialog with inflation (one factor or one per year), tax rate (%), refund interest (% a year), monthly broker fee (₪), trade fee (%) and minimum trade fee (₪).
 - **OK** checks every field (red messages under the wrong ones) and applies them only if all are valid; **Cancel** keeps the old values; **Defaults** fills in the defaults (`Settings()`).
-- OK makes a new `Settings` (`apply_settings(texts, settings)` returns `(settings, problems)`; nothing global changes) and keeps it in `PortfolioApp.settings`; Run passes it in a `Rules`. The texts that mention them (the trade fee tick box, tab 2's explanation, tab 3's settings line) are updated, and a gray line under the buttons lists the settings that differ from the defaults. After a change the user presses Run again.
+- OK makes a new `Settings` (`apply_settings(texts, settings)` returns `(settings, problems)`; nothing global changes) and keeps it in `PortfolioApp.settings`; Run passes it in a `Rules`. The texts that mention them (the trade fee tick box, tab 2's explanation, tab 3's settings line) are updated, and a gray line under the Run button lists the settings that differ from the defaults. After a change the user presses Run again.
 - They are **saved with the portfolio file** (`settings["model"]`, as typed). Opening a file without them (an older file) uses the defaults; invalid ones in a file → the defaults and a red message.
 - An inflation list limits the years that can be simulated to its length (`max_years(settings)`).
 - The persons window (`gui.py`) doesn't have it. The free months are not in it (it is a field in tab 1).
@@ -300,7 +300,7 @@ A second, real-world mode: the investor enters **his own history** instead of co
 
 ### Code
 - `portfolio.py`: the rows (`Buy`, `Sell`, `Deposit`, `Withdraw`, `Interest`, `TaxBreak`), `Lot`, `State`; `shares_value`, `years_from_today`, `year_end`; `month_ends`, `add_months`, `grow_cash`, `grow_past_cash` (the cash account and the fees); `take_fifo`, `sell_lot_parts`; `check_rows`, `run_history` (the history → `State`); `summary_today`, `cash_at`, `money_at`, `future_fee_times`, `simulate_future`; `known_prices`, `price_at`, `past_lines`, `chart_lines`, `CHART_LINES`, `draw_portfolio_chart` (the chart); `save_portfolio`, `load_portfolio` (JSON). Every calculation takes a `rules` argument (a `Rules`: the settings, today's date, the years simulated); the fee, tax, refund and inflation rules come from it.
-- `portfolio_gui.py`: `PortfolioApp` with three tabs (Transactions, Tax breaks, Today and future), Open / Save / Load... / Run / Settings..., and the results on the right.
+- `portfolio_gui.py`: `PortfolioApp` with three tabs (Transactions, Tax breaks, Today and future), a File menu (`build_menu`: Open / Save / Import from broker... / Settings...), the Run button under the tabs, and the results on the right.
 
 ### Checks
 - One lot held, no fees → equals Person 2 (K = 3, `VALUE_TODAY = 5832` → year 5 = 83,186).

@@ -2,13 +2,14 @@
 A window for portfolio mode (see portfolio.py): the investor enters his own history and sees what he has today
 and a future simulation.
 
+The File menu at the top: Open, Save, Import from broker (add the transactions of the broker's Excel files that are
+    not in the list yet, see broker_file.py) and Settings (the model settings that usually stay as they are:
+    inflation, tax, refund interest and broker fees; saved with the file).
 Left side, three tabs:
     1. Transactions: buys, sells, deposits and withdrawals (a list, and a form to add / update / delete a row).
     2. Tax breaks: one per year, with the date the refund arrived (if it did).
     3. Today and future: today's price and the future yield of each stock held, and how many years to simulate.
-       The Run button is under the tabs, with Open, Save, Load... (add the transactions of the broker's Excel files
-       that are not in the list yet, see broker_file.py) and Settings... (the model settings that usually stay
-       as they are: inflation, tax, refund interest and broker fees; saved with the file).
+       The Run button is under the tabs.
 Right side: the results (today's summary, a table per stock, the yearly future values and a chart of the past
     and the future, with tick boxes for its lines: stocks, cash, total (the default) and an inflation deposit).
 
@@ -40,7 +41,7 @@ ROW_TYPES = ["Buy", "Sell", "Deposit", "Withdraw", "Interest"]
 CASH_TYPES = {kind.__name__: kind for kind in pf.CASH_ROWS}  # name -> class of the types with only an amount
 ROW_COLUMNS = [("Date", 90), ("Type", 70), ("Stock", 70), ("Shares", 70), ("Price (ag.)", 80), ("Fee paid", 60),
                ("Amount", 90)]  # (heading, width) of a transactions table, see row_values
-MAX_UNKNOWN_SHOWN = 10  # Load: how many rows that were not understood are listed
+MAX_UNKNOWN_SHOWN = 10  # Import from broker: how many rows that were not understood are listed
 
 # The model settings the user can change in the Settings dialog:
 #     (key in the saved file, field of Settings, label, kind)
@@ -259,6 +260,7 @@ class PortfolioApp:
         self.bold_font.configure(weight="bold")
         style.configure("Bold.TLabel", font=self.bold_font)
 
+        self.build_menu()
         left = ttk.Frame(root, padding=10)
         left.grid(row=0, column=0, sticky="ns")
         self.tabs = ttk.Notebook(left)
@@ -266,7 +268,7 @@ class PortfolioApp:
         self.build_transactions_tab()
         self.build_tax_breaks_tab()
         self.build_future_tab()
-        self.build_buttons(left)
+        self.build_run_button(left)
 
         results = ttk.LabelFrame(root, text="Results", padding=10)
         results.grid(row=0, column=1, sticky="nsew", padx=(0, 10), pady=10)
@@ -733,11 +735,29 @@ class PortfolioApp:
             self.error_label(self.stocks_frame, f"yield:{stock}", row + 1, 3)
 
 
-    # ------------------------------ buttons, refresh and run ------------------------------
+    # ------------------------------ menu, run button and refresh ------------------------------
 
-    def build_buttons(self, parent):
+    def build_menu(self):
         """
-        Create the Open, Save, Load, Run and Settings buttons and the status line under the tabs.
+        Create the File menu at the top of the window: Open, Save, Import from broker and Settings.
+
+        Returns:
+            None
+        """
+        menu_bar = tk.Menu(self.root)
+        file_menu = tk.Menu(menu_bar, tearoff=False)
+        file_menu.add_command(label="Open...", command=self.open_file)
+        file_menu.add_command(label="Save...", command=self.save_file)
+        file_menu.add_separator()
+        file_menu.add_command(label="Import from broker...", command=self.load_files)
+        file_menu.add_separator()
+        file_menu.add_command(label="Settings...", command=self.open_settings)
+        menu_bar.add_cascade(label="File", menu=file_menu)
+        self.root.config(menu=menu_bar)
+
+    def build_run_button(self, parent):
+        """
+        Create the Run button and the status line under the tabs.
 
         Args:
             parent (ttk.Frame): where to put them.
@@ -745,13 +765,7 @@ class PortfolioApp:
         Returns:
             None
         """
-        buttons = ttk.Frame(parent)
-        buttons.pack(pady=(10, 0))
-        ttk.Button(buttons, text="Open...", command=self.open_file).pack(side="left", padx=5)
-        ttk.Button(buttons, text="Save...", command=self.save_file).pack(side="left", padx=5)
-        ttk.Button(buttons, text="Load...", command=self.load_files).pack(side="left", padx=5)
-        ttk.Button(buttons, text="Run", command=self.on_run).pack(side="left", padx=5)
-        ttk.Button(buttons, text="Settings...", command=self.open_settings).pack(side="left", padx=(25, 5))
+        ttk.Button(parent, text="Run", command=self.on_run).pack(pady=(10, 0))
         self.status = ttk.Label(parent, text="Enter your transactions, then fill tab 3 and press Run.",
                                 wraplength=520)
         self.status.pack(pady=(8, 0))
@@ -776,7 +790,7 @@ class PortfolioApp:
                  f"arrives, and then it is added to the account cash. No refund date = not received.")
         inflation = setting_to_text("INFLATION", settings.inflation)
         self.shared_info.config(
-            text=f"Model settings (change them with Settings... under the tabs): inflation {inflation}, tax "
+            text=f"Model settings (change them with File > Settings...): inflation {inflation}, tax "
                  f"{settings.tax_rate:.0%}, refund interest {settings.refund_interest - 1:.1%} a year, broker fee "
                  f"₪{settings.monthly_fee:g}/month (none during the free months), trade fee "
                  f"{settings.trade_fee_rate:.2%} (at least ₪{settings.min_trade_fee:g}).")
@@ -797,7 +811,7 @@ class PortfolioApp:
         frame = ttk.Frame(dialog, padding=15)
         frame.pack(fill="both", expand=True)
         ttk.Label(frame, text="These settings are the same for every portfolio and usually don't need to change.\n"
-                              "They are saved with your file (Save).\n" + cpi_text(self.settings), foreground="gray",
+                              "They are saved with your file (File > Save).\n" + cpi_text(self.settings), foreground="gray",
                   justify="left").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
         entries, errors = {}, {}
         texts = settings_to_texts(self.settings)
@@ -1037,7 +1051,7 @@ class PortfolioApp:
             self.set_status(f"The file's model settings are not valid ({', '.join(labels)}); the defaults are used.",
                             error=True)
 
-    # ------------------------------ load the broker's files ------------------------------
+    # ------------------------------ import the broker's files ------------------------------
 
     def load_files(self, paths=None):
         """
@@ -1059,7 +1073,7 @@ class PortfolioApp:
             try:
                 files.append(bf.read_broker_file(path))
             except ValueError as error:
-                self.set_status(f"Nothing was loaded. {os.path.basename(path)}: {error}.", error=True)
+                self.set_status(f"Nothing was imported. {os.path.basename(path)}: {error}.", error=True)
                 return None
         return self.open_load_preview(bf.combine_files(files))
 
@@ -1081,7 +1095,7 @@ class PortfolioApp:
                             f"{pf.describe(row)}: ₪{fee:,.2f}, calculated ₪{calculated:,.2f}. Check the trade fee in "
                             f"Settings (now {self.settings.trade_fee_rate:.2%}).")
         if data.unknown:
-            warnings.append(f"{len(data.unknown)} rows were not understood and are not loaded:")
+            warnings.append(f"{len(data.unknown)} rows were not understood and are not imported:")
             warnings += data.unknown[:MAX_UNKNOWN_SHOWN]
             if len(data.unknown) > MAX_UNKNOWN_SHOWN:
                 warnings.append(f"... and {len(data.unknown) - MAX_UNKNOWN_SHOWN} more.")
@@ -1101,7 +1115,7 @@ class PortfolioApp:
         warnings = self.load_warnings(data)
 
         dialog = tk.Toplevel(self.root)
-        dialog.title("Load transactions")
+        dialog.title("Import transactions")
         dialog.transient(self.root)
         frame = ttk.Frame(dialog, padding=15)
         frame.pack(fill="both", expand=True)
@@ -1162,7 +1176,7 @@ class PortfolioApp:
             self.open_date.set_date(self.rows[0].date)  # like add_row: start with the account opened that day
         self.refresh()
         if str(self.status.cget("style")) != "Error.TLabel":  # keep a message about problems in the history
-            self.set_status(f"Added {len(new)} transactions, replaced {len(replacements)}. Press Save to keep them.")
+            self.set_status(f"Added {len(new)} transactions, replaced {len(replacements)}. Use File > Save to keep them.")
 
     # ------------------------------ the results ------------------------------
 
